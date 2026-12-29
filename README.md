@@ -9,7 +9,7 @@ https://github.com/user-attachments/assets/354b522a-ef6b-4547-bb07-c80c6268a5e8
 [![Rust](https://img.shields.io/badge/rust-1.98-orange.svg)](Cargo.toml)
 [![MCP](https://img.shields.io/badge/MCP-2026--07--28-purple.svg)](https://modelcontextprotocol.io/specification/2026-07-28)
 
-`free-search-mcp` 1.0 is a single-binary, local-first Rust Model Context
+`free-search-mcp` 1.1 is a single-binary, local-first Rust Model Context
 Protocol server that needs **no API key** and **no signup**. It exposes exactly
 **3 tools** (`search`, `exec`, and `ask`, ≤ 6,800 B `tools/list`, ≤ 15 ms cold
 start) over **500+ web, academic, and specialist sources**, a first-class
@@ -42,7 +42,7 @@ No API key, no Python runtime, and no Chromium required.
 Claude Code, Codex, and Antigravity (`agy`) are equal first-class targets. All
 three register the server under key **`"search"`**, ship all three tools
 (`search`, `exec`, `ask`), both skills (`verified-research` and
-`scholar-research`), and the `quick-search` agent, pinned to `1.0.1`. You only
+`scholar-research`), and the `quick-search` agent, pinned to `1.1.0`. You only
 need [uv](https://docs.astral.sh/uv/) (which downloads the prebuilt binary
 wheel via `uvx`) or a standalone `free-search-mcp` binary.
 
@@ -137,7 +137,7 @@ they pin the server version and bundle the `verified-research` and
 | **Claude Code** (plugin) | `/plugin marketplace add sweetcornna/free-search-mcp` → `/plugin install free-search@free-search-mcp` |
 | **Codex** (plugin) | `codex plugin marketplace add sweetcornna/free-search-mcp` → `codex plugin add free-search@free-search-mcp` |
 | **Antigravity (`agy`)** (plugin) | `agy plugin install https://github.com/sweetcornna/free-search-mcp/tree/main/plugins/free-search` |
-| **Claude Desktop** (bundle) | Open `free-search-mcp-1.0.1-<platform>.mcpb` from the [latest release](https://github.com/sweetcornna/free-search-mcp/releases/latest) |
+| **Claude Desktop** (bundle) | Open `free-search-mcp-1.1.0-<platform>.mcpb` from the [latest release](https://github.com/sweetcornna/free-search-mcp/releases/latest) |
 | **MCP Registry** | `io.github.sweetcornna/free-search-mcp` |
 | **Claude Code** (plain MCP) | `claude mcp add search -s user -- uvx free-search-mcp` |
 | **Codex** (plain MCP) | `codex mcp add search -- uvx free-search-mcp` |
@@ -145,11 +145,10 @@ they pin the server version and bundle the `verified-research` and
 | **Any other MCP client** | stdio command `uvx free-search-mcp` (or local `~/.local/bin/free-search-mcp` / `search-mcp`) |
 | **Distroless Docker (~25 MB)** | `docker compose build && docker compose run --rm search-mcp` |
 
-**Windows x86_64:** Download the native executable from a successful
-[main CI run](https://github.com/sweetcornna/free-search-mcp/actions/workflows/ci.yml?query=branch%3Amain)
-and [register it in PowerShell](docs/INSTALL.md#windows-x86_64).
-The v1.0.1 release and its pinned plugin have macOS and Linux wheels only.
-The [platform table](docs/INSTALL.md#platforms) lists the artifacts for future releases.
+**Windows x86_64** users can install the plugin, run `uvx free-search-mcp==1.1.0`,
+or download the [native ZIP](https://github.com/sweetcornna/free-search-mcp/releases/download/v1.1.0/free-search-mcp-1.1.0-windows-x86_64.zip).
+See the [PowerShell instructions](docs/INSTALL.md#windows-x86_64) to check the
+archive and connect the executable to an MCP client.
 
 Build and install from a source checkout (installs `~/.local/bin/free-search-mcp`
 and the `~/.local/bin/search-mcp` symlink alias):

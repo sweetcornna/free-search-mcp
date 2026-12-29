@@ -4,6 +4,29 @@ All notable changes to this project are documented here. The format is loosely
 based on [Keep a Changelog](https://keepachangelog.com/), and the project follows
 semantic versioning.
 
+## [1.1.0] - 2026-12-29
+
+- Run Free Search natively on Windows x86_64 with a standalone ZIP, the
+  pinned plugin wheel or a Claude Desktop bundle. Download SHA256SUMS
+  alongside your archive to check its contents. See the
+  [Windows installation guide](https://github.com/sweetcornna/free-search-mcp/blob/v1.1.0/docs/INSTALL.md#windows-x86_64).
+  Windows PDF workers have time and output limits. Memory monitoring is
+  available on macOS and Linux.
+- Search a trusted SearXNG or Degoog instance by configuring its endpoint
+  and selecting the source explicitly. Both are disabled by default.
+  [Setup instructions](https://github.com/sweetcornna/free-search-mcp/blob/v1.1.0/docs/API_KEYS.md#trusted-opt-in-search-instances)
+  cover endpoint configuration and optional credentials.
+- Research briefs report the original search time and cache age separately
+  from each page's retrieval time. Older cache entries without a timestamp
+  remain readable.
+- Resolve source aliases before routing and health checks so the same
+  engine cannot occupy multiple reserve slots under different names.
+- Reclaim obsolete full-text index entries under storage pressure before
+  deciding which cached pages need eviction.
+
+Thanks to @chirag127 for the reproductions, search instance integration and
+research brief improvements.
+
 ## [1.0.1] - 2026-11-27
 
 - Fixed search ranking when one engine returns several URLs for the same page.

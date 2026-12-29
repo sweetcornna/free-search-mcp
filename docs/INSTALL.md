@@ -11,36 +11,36 @@ same three tools (`search`, `exec`, and `ask`) under server key **`"search"`**.
 | Linux | x86_64, aarch64 | `.tar.gz` | manylinux 2.28 | `.mcpb` |
 | Windows | x86_64 | `.zip` | win_amd64 | `.mcpb` |
 
-Native Windows support starts with the CI builds on `main`. The release
-workflow produces all three formats for the next release. Version 1.0.1
-ships only macOS and Linux builds. Until a Windows wheel is published
-and the plugin pin advances, register the native executable directly.
-
 ### Windows x86_64
 
-1. Sign in to GitHub and open a successful
-   [main CI run](https://github.com/sweetcornna/free-search-mcp/actions/workflows/ci.yml?query=branch%3Amain).
-   Under **Artifacts**, download `free-search-mcp-windows-x86_64`. This is a
-   development build. For a release build, download the versioned
-   `*-windows-x86_64.zip` and `SHA256SUMS` from the same release and compare the
-   ZIP's `Get-FileHash -Algorithm SHA256` output to its entry before extracting.
-2. In PowerShell, extract the ZIP to a directory of your choice. For the CI
-   artifact in Downloads, use:
+With uv installed, run `uvx free-search-mcp==1.1.0 --version` to check the
+Windows wheel. The plugins below use this same wheel. Claude Desktop users
+can install `free-search-mcp-1.1.0-windows-x86_64.mcpb` directly.
 
-   ```powershell
-   $app = Join-Path $env:LOCALAPPDATA 'FreeSearch'
-   Expand-Archive "$env:USERPROFILE\Downloads\free-search-mcp-windows-x86_64.zip" $app
-   $exe = Join-Path $app 'free-search-mcp.exe'
-   & $exe --version
-   & $exe config --json
-   ```
+For a standalone installation, download
+[`free-search-mcp-1.1.0-windows-x86_64.zip`](https://github.com/sweetcornna/free-search-mcp/releases/download/v1.1.0/free-search-mcp-1.1.0-windows-x86_64.zip)
+and [`SHA256SUMS`](https://github.com/sweetcornna/free-search-mcp/releases/download/v1.1.0/SHA256SUMS)
+to your Downloads folder. In PowerShell, check the ZIP against the matching
+entry, then extract it and run the executable.
 
-3. In your MCP client, set the command to the full path printed by
-   `$exe`, with arguments `--transport stdio`. For Codex, run:
+```powershell
+Set-Location "$env:USERPROFILE\Downloads"
+$zip = 'free-search-mcp-1.1.0-windows-x86_64.zip'
+$hash = (Get-FileHash -Algorithm SHA256 $zip).Hash
+if ((Get-Content .\SHA256SUMS) -notcontains "$hash  $zip") { throw 'Checksum mismatch' }
+$app = Join-Path $env:LOCALAPPDATA 'FreeSearch\1.1.0'
+Expand-Archive $zip $app
+$exe = Join-Path $app 'free-search-mcp.exe'
+& $exe --version
+& $exe config --json
+```
 
-   ```powershell
-   codex mcp add search -- $exe --transport stdio
-   ```
+Use the full executable path as the MCP command, with `--transport` and
+`stdio` as the two arguments. For Codex, run:
+
+```powershell
+codex mcp add search -- $exe --transport stdio
+```
 
 The executable needs no WSL, Python, Docker or Rust installation.
 Configuration and cache default to `%USERPROFILE%\.config\search-mcp` and
@@ -52,7 +52,7 @@ monitor. Windows ARM64 builds are not included.
 
 ## 1. Tri-Client Plugins (Recommended)
 
-The plugin pins the server version to `1.0.1` and bundles the `search` MCP
+The plugin pins the server version to `1.1.0` and bundles the `search` MCP
 server, both on-demand skills (`verified-research` and `scholar-research`),
 the `quick-search` agent, and Antigravity standing rules.
 
@@ -108,7 +108,7 @@ hermes plugins install sweetcornna/free-search-mcp/plugins/free-search --enable
 ## 2. Claude Desktop: One-Click Binary Bundle (`.mcpb`)
 
 Each [GitHub Release](https://github.com/sweetcornna/free-search-mcp/releases)
-attaches platform-specific `.mcpb` bundles (`free-search-mcp-1.0.1-<platform>.mcpb`)
+attaches platform-specific `.mcpb` bundles (`free-search-mcp-1.1.0-<platform>.mcpb`)
 using `"type": "binary"`. Double-click the bundle or install it via **Settings
 → Extensions**. It embeds the native `free-search-mcp` binary directly (no
 Python or `uv` needed) and shows three optional settings: proxy, region, and
