@@ -453,6 +453,7 @@ fn ts_interfaces_match_rust_camel_case_keys_bijection() {
     sr.results.push(hit.clone());
     sr.lead = Some("lead".into());
     sr.engines = vec!["ddg".into()];
+    sr.retrieved_at = Some("2026-11-25T00:00:00Z".into());
     sr.cached = true;
     sr.cache_age_s = Some(60);
     sr.elapsed_ms = 42;
