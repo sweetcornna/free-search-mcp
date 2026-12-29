@@ -282,16 +282,7 @@ async fn freshness_parameters_match_each_instance_and_context_takes_precedence()
         ] {
             for from_context in [false, true] {
                 let parameter = if degoog { "time" } else { "time_range" };
-                // SearXNG has no year range; do not send an unsupported value.
-                let expected = if degoog || name != "year" {
-                    Some(name)
-                } else {
-                    None
-                };
-                let url = match expected {
-                    Some(value) => format!("{}&{parameter}={value}", endpoint(degoog)),
-                    None => endpoint(degoog).to_owned(),
-                };
+                let url = format!("{}&{parameter}={name}", endpoint(degoog));
                 let (engine, net, mut cx) = setup_with_endpoint(
                     degoog,
                     "https://search.example",
@@ -313,7 +304,7 @@ async fn freshness_parameters_match_each_instance_and_context_takes_precedence()
                     .iter()
                     .find(|(key, _)| key == parameter)
                     .map(|(_, value)| value.as_str());
-                assert_eq!(actual, expected);
+                assert_eq!(actual, Some(name));
                 let other = if degoog { "time_range" } else { "time" };
                 assert!(!requests[0].query.iter().any(|(key, _)| key == other));
             }

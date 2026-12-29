@@ -121,7 +121,7 @@ impl InstanceSearch {
                 Freshness::Day => Some("day"),
                 Freshness::Week => Some("week"),
                 Freshness::Month => Some("month"),
-                Freshness::Year if self.degoog => Some("year"),
+                Freshness::Year => Some("year"),
                 _ => None,
             };
             if let Some(time) = time {
