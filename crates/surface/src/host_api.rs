@@ -375,7 +375,7 @@ pub(crate) const DTS_INTERFACES: &str = "\
 interface Hit { title: string; url: string; snippet: string; date?: string; dateSource?: string; source: string; sources: string[]; score: number; kind: \"web\"|\"news\"|\"academic\"|\"record\"|\"vertical\"; extra?: any; }
 interface SearchAgentSummary { answer?: string; backend?: string; model?: string; error?: string; elapsedMs: number; }
 interface AgentLaneReport { seated: string[]; answered: string[]; pending: string[]; hint?: string; }
-interface SearchResponse { query: string; scope: string; results: Hit[]; lead?: string; engines: string[]; cached: boolean; cacheAgeS?: number; elapsedMs: number; notes: string[]; cacheKey?: string; agent?: SearchAgentSummary; agentLane?: AgentLaneReport; }
+interface SearchResponse { query: string; scope: string; results: Hit[]; lead?: string; engines: string[]; retrievedAt?: string; cached: boolean; cacheAgeS?: number; elapsedMs: number; notes: string[]; cacheKey?: string; agent?: SearchAgentSummary; agentLane?: AgentLaneReport; }
 interface AskPassage { text: string; title: string; url: string; date?: string; source?: string; cacheAgeS?: number; score: number; }
 interface AskSource { title: string; url: string; date?: string; source?: string; cacheAgeS?: number; }
 interface AskResponse { question: string; mode: string; answer?: string; passages: AskPassage[]; sources: AskSource[]; retrievedAt: string; cacheAgeS?: number; elapsedMs: number; partial: boolean; dateNote?: string; backend?: string; model?: string; steps?: number; agentError?: string; notes: string[]; }

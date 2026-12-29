@@ -414,9 +414,10 @@ fn render_search_response(resp: &SearchResponse, opts: &RenderOpts) -> String {
             .count();
         sub_parts.push(format!("dated: {dated}/{n}"));
     }
-    if let Some(now) = opts
-        .now
+    if let Some(now) = resp
+        .retrieved_at
         .as_deref()
+        .or(opts.now.as_deref())
         .map(sanitize_inline)
         .filter(|s| !s.is_empty())
     {
@@ -1368,6 +1369,15 @@ fn render_research_brief(brief: &ResearchBrief, opts: &RenderOpts) -> String {
     }
     if brief.tokens_estimated > 0 {
         meta.push(format!("~{} tokens", brief.tokens_estimated));
+    }
+    if let Some(stamp) = brief
+        .search
+        .retrieved_at
+        .as_deref()
+        .map(sanitize_inline)
+        .filter(|s| !s.is_empty())
+    {
+        meta.push(format!("search retrieved {stamp}"));
     }
     head.push(format!("_{}_", meta.join(" · ")));
     head.push(String::new());

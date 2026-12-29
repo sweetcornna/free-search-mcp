@@ -89,6 +89,9 @@ pub struct SearchResponse {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub lead: Option<String>,
     pub engines: Vec<String>,
+    /// When the search completed, preserved across cache hits and absent on legacy entries.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub retrieved_at: Option<String>,
     pub cached: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cache_age_s: Option<u64>,
