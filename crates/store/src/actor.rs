@@ -1611,7 +1611,7 @@ impl ActorState {
             return Ok(());
         }
 
-        let (mut pages, mut free, mut page_size) = query_storage(&self.conn)?;
+        let (mut pages, mut free, mut page_size) = storage_after_page_changes(&self.conn, cap)?;
         let mut live_size = pages.saturating_sub(free).saturating_mul(page_size);
 
         // Disposable cache tables evicted oldest-first (never evict retractions/sync_state/health_state).
@@ -1647,10 +1647,11 @@ impl ActorState {
                     .map_err(|e| FsmError::internal("store_maintain", e.to_string()))?;
                 dropped += n;
 
-                let stats = query_storage(&self.conn)?;
-                pages = stats.0;
-                free = stats.1;
-                page_size = stats.2;
+                (pages, free, page_size) = if table == "pages" && n > 0 {
+                    storage_after_page_changes(&self.conn, cap)?
+                } else {
+                    query_storage(&self.conn)?
+                };
                 live_size = pages.saturating_sub(free).saturating_mul(page_size);
                 if live_size <= cap {
                     break;
@@ -1727,6 +1728,18 @@ fn enforce_exec_kv_lru(
         total = total.saturating_sub(bytes);
     }
     Ok(())
+}
+
+/// FTS5 retains deletion records until its segments merge. Reclaim them before
+/// evicting more rows, but leave the index alone for WAL-only disk pressure.
+fn storage_after_page_changes(conn: &Connection, cap: u64) -> Result<(u64, u64, u64), FsmError> {
+    let (pages, free, page_size) = query_storage(conn)?;
+    if pages.saturating_sub(free).saturating_mul(page_size) <= cap {
+        return Ok((pages, free, page_size));
+    }
+    conn.execute("INSERT INTO pages_fts(pages_fts) VALUES('optimize')", [])
+        .map_err(|e| FsmError::internal("store_fts_optimize", e.to_string()))?;
+    query_storage(conn)
 }
 
 fn query_storage(conn: &Connection) -> Result<(u64, u64, u64), FsmError> {
