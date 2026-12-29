@@ -50,6 +50,8 @@ jobs:
         run: cargo test --locked -p fsm-server --test http_and_cli real_binary_stdio_e2e_offline_tools_list_search_and_exec -- --exact
       - name: Local document pagination
         run: cargo test --locked -p fsm-docs --test documents test_slice_returned_chars_is_source_consumed -- --exact
+      - name: PDF worker and bookmarks
+        run: cargo test --locked -p fsm-docs --test pdf_worker worker_extracts_pages_title_and_bookmarks -- --exact
       - uses: actions/upload-artifact@v4
         with:
           name: free-search-mcp-windows-x86_64

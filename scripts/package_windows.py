@@ -2,10 +2,10 @@
 
 import json
 import os
-from pathlib import Path
 import shutil
 import subprocess
 import tempfile
+from pathlib import Path
 from zipfile import ZIP_DEFLATED, ZipFile
 
 [wheel] = Path("dist").glob("free_search_mcp-*-win_amd64.whl")
@@ -32,7 +32,13 @@ with tempfile.TemporaryDirectory() as tmp:
     with ZipFile(out / f"{name}.zip", "w", compression=ZIP_DEFLATED) as archive:
         archive.write(binary, exe)
     subprocess.run(
-        ["npx.cmd", "--yes", "@anthropic-ai/mcpb@" + os.environ["MCPB_VERSION"],
-         "pack", str(stage), str(out / f"{name}.mcpb")],
+        [
+            "npx.cmd",
+            "--yes",
+            "@anthropic-ai/mcpb@" + os.environ["MCPB_VERSION"],
+            "pack",
+            str(stage),
+            str(out / f"{name}.mcpb"),
+        ],
         check=True,
     )
