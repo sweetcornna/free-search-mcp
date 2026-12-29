@@ -146,6 +146,7 @@ fn ts_interfaces_match_rust_camel_case_keys_m2() {
 
     let mut sr = SearchResponse::default();
     sr.lead = Some("l".into());
+    sr.retrieved_at = Some("2026-11-25T00:00:00Z".into());
     sr.cache_age_s = Some(1);
     sr.cache_key = Some("k".into());
     sr.agent = Some(fsm_core::SearchAgentSummary::default());
