@@ -1,9 +1,54 @@
 # Install and Wire Into Clients
 
-`free-search-mcp` 1.0 ships as a single Rust binary (`free-search-mcp`, with
-`search-mcp` symlink/alias) targeting **macOS and Linux** (Windows is P1).
-Every install route runs the same keyless 3-tool server (`search`, `exec`, and
-`ask`) under server key **`"search"`**.
+`free-search-mcp` is a single Rust executable. Every install route runs the
+same three tools (`search`, `exec`, and `ask`) under server key **`"search"`**.
+
+## Platforms
+
+| Operating system | Architecture | Standalone | Python wheel | Claude Desktop |
+|---|---|---|---|---|
+| macOS | Apple Silicon, Intel x86_64 | `.tar.gz` | macOS | `.mcpb` |
+| Linux | x86_64, aarch64 | `.tar.gz` | manylinux 2.28 | `.mcpb` |
+| Windows | x86_64 | `.zip` | win_amd64 | `.mcpb` |
+
+Native Windows support starts with the CI builds on `main`. The release
+workflow produces all three formats for the next release. Version 1.0.1
+ships only macOS and Linux builds. Until a Windows wheel is published
+and the plugin pin advances, register the native executable directly.
+
+### Windows x86_64
+
+1. Sign in to GitHub and open a successful
+   [main CI run](https://github.com/sweetcornna/free-search-mcp/actions/workflows/ci.yml?query=branch%3Amain).
+   Under **Artifacts**, download `free-search-mcp-windows-x86_64`. This is a
+   development build. For a release build, download the versioned
+   `*-windows-x86_64.zip` and `SHA256SUMS` from the same release and compare the
+   ZIP's `Get-FileHash -Algorithm SHA256` output to its entry before extracting.
+2. In PowerShell, extract the ZIP to a directory of your choice. For the CI
+   artifact in Downloads, use:
+
+   ```powershell
+   $app = Join-Path $env:LOCALAPPDATA 'FreeSearch'
+   Expand-Archive "$env:USERPROFILE\Downloads\free-search-mcp-windows-x86_64.zip" $app
+   $exe = Join-Path $app 'free-search-mcp.exe'
+   & $exe --version
+   & $exe config --json
+   ```
+
+3. In your MCP client, set the command to the full path printed by
+   `$exe`, with arguments `--transport stdio`. For Codex, run:
+
+   ```powershell
+   codex mcp add search -- $exe --transport stdio
+   ```
+
+The executable needs no WSL, Python, Docker or Rust installation.
+Configuration and cache default to `%USERPROFILE%\.config\search-mcp` and
+`%USERPROFILE%\.cache\search-mcp`. Use `SEARCH_MCP_CONFIG_DIR` and
+`SEARCH_MCP_CACHE_DIR` to relocate them. To read local documents, set
+`SEARCH_MCP_DOCUMENT_ROOT` and pass paths relative to that directory.
+PDF workers on Windows have time and output limits but no resident memory
+monitor. Windows ARM64 builds are not included.
 
 ## 1. Tri-Client Plugins (Recommended)
 

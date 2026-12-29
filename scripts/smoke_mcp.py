@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import os
 import shutil
 import tempfile
 import time
@@ -36,9 +37,10 @@ def _text(result: Any) -> str:
 def _resolve_binary(explicit: str | None) -> str:
     if explicit:
         return explicit
+    executable = "free-search-mcp.exe" if os.name == "nt" else "free-search-mcp"
     candidates = [
-        ROOT / "target" / "release" / "free-search-mcp",
-        ROOT / "target" / "debug" / "free-search-mcp",
+        ROOT / "target" / "release" / executable,
+        ROOT / "target" / "debug" / executable,
     ]
     for path in candidates:
         if path.is_file():

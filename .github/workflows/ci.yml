@@ -36,6 +36,26 @@ jobs:
       - name: Tri-client plugin manifest & version sync test
         run: cargo test -p fsm-server --test plugin_manifests --locked
 
+  windows:
+    runs-on: windows-latest
+    env:
+      CARGO_PROFILE_TEST_DEBUG: "0"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: "1.98.0"
+      - uses: Swatinem/rust-cache@v2
+      - name: Native MCP initialization, tools/list, catalog and cache
+        run: cargo test --locked -p fsm-server --test http_and_cli real_binary_stdio_e2e_offline_tools_list_search_and_exec -- --exact
+      - name: Local document pagination
+        run: cargo test --locked -p fsm-docs --test documents test_slice_returned_chars_is_source_consumed -- --exact
+      - uses: actions/upload-artifact@v4
+        with:
+          name: free-search-mcp-windows-x86_64
+          path: target/debug/free-search-mcp.exe
+          if-no-files-found: error
+
   deny:
     runs-on: ubuntu-latest
     steps:
