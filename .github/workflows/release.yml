@@ -165,6 +165,10 @@ jobs:
             target: x86_64-apple-darwin
             maturin_args: ""
             platform_slug: darwin-x86_64
+          - os: windows-latest
+            target: x86_64-pc-windows-msvc
+            maturin_args: ""
+            platform_slug: windows-x86_64
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -176,6 +180,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - uses: astral-sh/setup-uv@v5
       - name: Build binary wheel
+        if: runner.os != 'Windows'
         run: |
           set -euo pipefail
           mkdir -p dist
@@ -192,10 +197,12 @@ jobs:
             exit 1
           fi
       - name: Smoke-test wheel
+        if: runner.os != 'Windows'
         run: |
           set -euo pipefail
           uvx --from dist/free_search_mcp-*.whl free-search-mcp --help >/dev/null
       - name: Standalone binary and MCPB bundle (binary taken from the wheel)
+        if: runner.os != 'Windows'
         env:
           VERSION: ${{ needs.validate.outputs.version }}
           SLUG: ${{ matrix.platform_slug }}
@@ -216,6 +223,17 @@ jobs:
           cp bin/free-search-mcp mcpb-stage/bin/free-search-mcp
           npx --yes "@anthropic-ai/mcpb@${MCPB_VERSION}" pack mcpb-stage "bundles/free-search-mcp-${VERSION}-${SLUG}.mcpb"
           tar -czf "bundles/free-search-mcp-${VERSION}-${SLUG}.tar.gz" -C bin free-search-mcp
+      - name: Build and check Windows wheel
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          uvx --from "maturin==$env:MATURIN_VERSION" maturin build --release --locked --target "${{ matrix.target }}" --out dist
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $wheel = (Get-Item dist/free_search_mcp-*-win_amd64.whl).FullName
+          uvx --from $wheel free-search-mcp --version
+      - name: Package Windows executable and MCPB from the wheel
+        if: runner.os == 'Windows'
+        run: python scripts/package_windows.py
       - uses: actions/upload-artifact@v4
         with:
           name: dist-${{ matrix.platform_slug }}
@@ -257,6 +275,8 @@ jobs:
           cp dist/* release-assets/
           find artifacts -name '*.mcpb' -exec cp {} release-assets/ \;
           find artifacts -name 'free-search-mcp-*-darwin-*.tar.gz' -o -name 'free-search-mcp-*-linux-*.tar.gz' | xargs -r -I{} cp {} release-assets/
+          cp artifacts/dist-windows-x86_64/bundles/*-windows-x86_64.zip release-assets/
+          (cd release-assets && sha256sum -- * > SHA256SUMS)
           ls -la dist release-assets
 
       - name: Create draft GitHub Release

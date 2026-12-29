@@ -145,6 +145,12 @@ they pin the server version and bundle the `verified-research` and
 | **Any other MCP client** | stdio command `uvx free-search-mcp` (or local `~/.local/bin/free-search-mcp` / `search-mcp`) |
 | **Distroless Docker (~25 MB)** | `docker compose build && docker compose run --rm search-mcp` |
 
+**Windows x86_64:** Download the native executable from a successful
+[main CI run](https://github.com/sweetcornna/free-search-mcp/actions/workflows/ci.yml?query=branch%3Amain)
+and [register it in PowerShell](docs/INSTALL.md#windows-x86_64).
+The v1.0.1 release and its pinned plugin have macOS and Linux wheels only.
+The [platform table](docs/INSTALL.md#platforms) lists the artifacts for future releases.
+
 Build and install from a source checkout (installs `~/.local/bin/free-search-mcp`
 and the `~/.local/bin/search-mcp` symlink alias):
 
@@ -174,7 +180,7 @@ free-search-mcp eval-replay                         # run offline ranking replay
 ```
 
 Full install options and client guides:
-- [docs/INSTALL.md](docs/INSTALL.md) — all install routes (macOS & Linux)
+- [docs/INSTALL.md](docs/INSTALL.md) — install routes for macOS, Linux and Windows
 - [docs/CODEX_SEARCH.md](docs/CODEX_SEARCH.md) — Codex plugin install + optional `codex` ChatGPT engine & agent lane
 - [docs/ANTIGRAVITY_SEARCH.md](docs/ANTIGRAVITY_SEARCH.md) — Antigravity (`agy`) plugin install + opt-in `antigravity` engine *(read Google ToS warning first)*
 - [docs/AGENT_USAGE.md](docs/AGENT_USAGE.md) — operating rules for agents
