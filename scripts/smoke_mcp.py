@@ -123,7 +123,7 @@ async def _run(binary: str, era: str) -> list[tuple[str, bool, str]]:
         doc.write_text("This is the smoke test document.\nSecond line.\n", encoding="utf-8")
         server = StdioServerParameters(
             command=binary,
-            args=[],
+            args=["--transport", "stdio"],
             cwd=str(ROOT),
             env={
                 "SEARCH_MCP_DOCUMENT_ROOT": tmp,
