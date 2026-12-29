@@ -385,9 +385,13 @@ pub fn build(
         plan.reserves = cfg
             .reserve_engines
             .iter()
-            .filter(|id| seen.insert(id.as_str()))
-            .filter(|id| !plan.seats.iter().any(|s| s.id == **id) && !plan.nominal.contains(id))
-            .filter_map(|id| reg.get(id))
+            .filter_map(|name| lookup(reg, name))
+            .filter(|src| {
+                let id = &src.decl().id;
+                seen.insert(id.clone())
+                    && !plan.seats.iter().any(|s| s.id == *id)
+                    && !plan.nominal.contains(id)
+            })
             .filter(|s| auto_ok(s.as_ref(), cfg))
             .filter(|s| !cfg.health_enabled || health.is_none_or(|b| !b.is_open(&s.decl().id)))
             .map(|s| seat(&s, Role::Reserve, false, cfg))
@@ -474,10 +478,9 @@ fn exclusive(plan: &mut Plan, query: &str, lang: Option<&str>, reg: &Registry, c
 }
 
 fn default_pool(plan: &mut Plan, reg: &Registry, cfg: &Config) {
-    for id in &cfg.default_engines {
-        if let Some(src) = reg.get(id)
-            && can_search(src.decl())
-            && available(src.as_ref(), cfg)
+    for name in &cfg.default_engines {
+        if let Some(src) = lookup(reg, name)
+            && auto_ok(src.as_ref(), cfg)
         {
             push_unique(&mut plan.seats, seat(&src, Role::Primary, false, cfg));
         }
@@ -531,10 +534,11 @@ fn pooled(
     {
         extras.extend(ids.iter().map(|id| (id, Role::Locale)));
     }
-    for (id, role) in extras {
-        if let Some(src) = reg.get(id)
-            && auto_ok_or_default(src.as_ref(), cfg)
+    for (name, role) in extras {
+        if let Some(src) = lookup(reg, name)
+            && auto_ok(src.as_ref(), cfg)
         {
+            let id = &src.decl().id;
             let scope_native = plan.scope.id != "web"
                 && src
                     .decl()
@@ -555,11 +559,6 @@ fn pooled(
             }
         }
     }
-}
-
-/// Configured extras (locale/fresh lists) run unless they cannot.
-fn auto_ok_or_default(src: &dyn Source, cfg: &Config) -> bool {
-    can_search(src.decl()) && available(src, cfg)
 }
 
 /// `_active_pool`: drop benched seats; seat reserves while fewer than
@@ -595,14 +594,17 @@ fn seat_reserves(plan: &mut Plan, reg: &Registry, cfg: &Config, b: &EngineHealth
         .filter(|(_, n)| plan.seats.iter().any(|s| s.id == n.id && s.guarded))
         .map(|(i, _)| i)
         .collect();
-    for id in &cfg.reserve_engines {
+    for name in &cfg.reserve_engines {
         if healthy >= cfg.min_healthy_engines || waiting.is_empty() {
             break;
         }
+        let Some(src) = lookup(reg, name) else {
+            continue;
+        };
+        let id = &src.decl().id;
         if plan.nominal.contains(id) || active.iter().any(|s| s.id == *id) || b.is_open(id) {
             continue;
         }
-        let Some(src) = reg.get(id) else { continue };
         if !auto_ok(src.as_ref(), cfg) {
             continue;
         }
