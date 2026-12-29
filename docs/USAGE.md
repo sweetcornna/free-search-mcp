@@ -116,6 +116,11 @@ web.research("Rust 2024 edition breaking changes", {
 })
 ```
 
+The brief reports when the search selected its sources and when each page
+was retrieved. A cached search can lead to a fresh page. In JavaScript, use
+`brief.search.retrievedAt` and `brief.pages[i].retrievedAt` for those two
+timestamps. Older cache entries may omit the search timestamp.
+
 Or search, filter, and batch-fetch with `Promise.all`:
 
 ```js

@@ -227,6 +227,7 @@ impl SearchService {
         .await;
 
         let mut resp = SearchResponse::new(query, plan.scope.id);
+        resp.retrieved_at = Some(format!("{:.0}", jiff::Timestamp::now()));
         resp.notes = build_notes(req, plan, &run, &merged, &ctx);
         let final_results = if lane_settlement.report.is_some() {
             lane_settlement.merged_results
