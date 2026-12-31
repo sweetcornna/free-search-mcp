@@ -1,0 +1,57 @@
+id = "data_gov_tw"
+name = "Taiwan Government Open Data (政府資料開放平臺)"
+summary = "Taiwan public datasets on weather, transport, demographics and local services with Chinese descriptions, agencies, formats and licences."
+aliases = ["data.gov.tw", "臺灣政府開放資料", "台湾开放数据", "政府資料開放平臺"]
+home_url = "https://data.gov.tw/datasets/search"
+tier = 2
+scopes = ["dataset", "gov"]
+caps = ["search", "dataset"]
+transport = "plain"
+pool_role = "scope_only"
+limits = { rps = 1.0, burst = 2, concurrency = 2, timeout_ms = 8000, cache_ttl_s = 14400 }
+
+[op.search]
+summary = "Search Taiwan's government dataset catalogue by title, topic or keyword in Traditional Chinese."
+method = "POST"
+url = "https://data.gov.tw/api/front/dataset/list"
+headers = { Accept = "application/json", "Content-Type" = "application/json" }
+body = { kind = "json", jaq = '''{
+  bool: [{fulltext: {value: $p.query}}],
+  filter: [],
+  page_limit: $p.limit,
+  page_num: $p.page,
+  sort: "_score_desc",
+  tids: []
+}''' }
+response = "json"
+returns = "records"
+examples = ['source.call("data_gov_tw.search", { query: "氣象", limit: 2 })']
+probe = { params = { query = "氣象", limit = 2 }, min_results = 1, fixture = "fixtures/w6b/data_gov_tw/search/default.json" }
+
+[op.search.params]
+query = { type = "string", required = true, in = "body", doc = "Dataset keyword, preferably in Traditional Chinese" }
+limit = { type = "int", default = 10, min = 1, max = 50, in = "body", doc = "Maximum datasets per page" }
+page = { type = "int", default = 1, min = 1, in = "body", doc = "One-based page number" }
+
+[op.search.map]
+error = 'if .success == false then .message else null end'
+total = ".payload.search_count"
+items = '''(.payload.search_result // [])[] | select(.nid and (.title | first_str)) | {
+  id: .nid,
+  title: (.title | strip_tags),
+  description: (.content | strip_tags),
+  agency: .agency_name,
+  formats: (.all_file_format_name | arr | map(first_str // empty) | unique),
+  license: .license_name,
+  frequency: .updatefreq_desc,
+  published: (.pubdate.date | parse_date),
+  updated: (.changed.date | parse_date),
+  url: ("https://data.gov.tw/dataset/" + (.nid | tostring))
+}'''
+hit = '''{
+  title: .title,
+  url: .url,
+  snippet: ([.agency, (.formats | join(", ")), .frequency, (.description // "")[:200]] | map(first_str // empty) | join(" · ")),
+  date: (.updated // .published),
+  dateSource: "api"
+}'''

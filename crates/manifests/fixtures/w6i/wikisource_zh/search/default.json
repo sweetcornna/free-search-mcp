@@ -1,0 +1,33 @@
+{
+  "version": 1,
+  "source": "wikisource_zh",
+  "op": "search",
+  "recordedAt": "2026-12-31T09:21:44Z",
+  "exchanges": [
+    {
+      "request": {
+        "method": "GET",
+        "url": "https://zh.wikisource.org/w/api.php?action=query&list=search&srsearch=%E5%8F%B2%E8%A8%98&srlimit=2&format=json",
+        "headersSubset": {
+          "accept": "application/json"
+        },
+        "bodySha256": null
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "cache-control",
+            "private, must-revalidate, max-age=0"
+          ],
+          [
+            "content-type",
+            "application/json; charset=utf-8"
+          ]
+        ],
+        "bodyText": "{\"batchcomplete\":\"\",\"continue\":{\"sroffset\":2,\"continue\":\"-||\"},\"query\":{\"searchinfo\":{\"totalhits\":32863},\"search\":[{\"ns\":0,\"title\":\"史記\",\"pageid\":11062697,\"size\":2036,\"wordcount\":280,\"snippet\":\"<span class=\\\"searchmatch\\\">史記</span>的版本包括： <span class=\\\"searchmatch\\\">史記</span> (維基文庫點校本)，白文，維基文庫編者點校，附校勘記 <span class=\\\"searchmatch\\\">史記</span> (四庫全書本)，一百三十卷，附裴駰集解、司馬貞索隱、張守節正義，各卷末附考證 卷首：補<span class=\\\"searchmatch\\\">史記</span>序、補<span class=\\\"searchmatch\\\">史記</span>三皇本紀、<span class=\\\"searchmatch\\\">史記</span>正義論例諡法解、列國分野 <span class=\\\"searchmatch\\\">史記</span> (武英殿本)，乾隆四年校刊，附三家注，各卷末附考證；底本為光緒二十九年\",\"timestamp\":\"2026-11-27T12:33:57Z\"},{\"ns\":0,\"title\":\"史記三家註\",\"pageid\":171966,\"size\":28427,\"wordcount\":1054,\"snippet\":\"<span class=\\\"searchmatch\\\">史記</span>集解提要 <span class=\\\"searchmatch\\\">史記</span>集解序 補<span class=\\\"searchmatch\\\">史記</span>序 三皇本紀 <span class=\\\"searchmatch\\\">史記</span>索隱提要 <span class=\\\"searchmatch\\\">史記</span>索隱序 <span class=\\\"searchmatch\\\">史記</span>索隱後序 <span class=\\\"searchmatch\\\">史記</span>正義提要 <span class=\\\"searchmatch\\\">史記</span>正義序 <span class=\\\"searchmatch\\\">史記</span>正義論例 卷一　　　　　五帝本紀第一 卷二　　　　　夏本紀第二 卷三　　　　　殷本紀第三 卷四　　　　　周本紀第四 卷五　　　　　秦本紀第五 卷六　　　　　秦始皇本紀第六 卷七　　　　　項羽本紀第七\",\"timestamp\":\"2026-11-25T16:05:21Z\"}]}}",
+        "bodyB64": null
+      }
+    }
+  ]
+}

@@ -83,7 +83,7 @@ impl CodexEngine {
                 .with_example(r#"source.call("codex.search", {query: "rust 1.85 release"})"#),
         );
         decl.pool_role = PoolRole::Explicit;
-        decl.auth = AuthMode::None;
+        decl.auth = AuthMode::Login;
         decl.limits = limits;
         Self {
             decl,

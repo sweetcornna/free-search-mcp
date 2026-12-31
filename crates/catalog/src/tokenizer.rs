@@ -11,7 +11,7 @@ const STOPWORDS: &[&str] = &[
     "its", "of", "on", "or", "that", "the", "this", "to", "via", "with",
 ];
 
-/// Custom tokenizer for [`bm25::SearchEngine`] supporting English stemming and CJK bigrams.
+/// The catalog uses the same normalized terms for indexing and query analysis.
 pub(crate) struct CatalogTokenizer {
     en_stemmer: DefaultTokenizer,
 }
@@ -20,7 +20,7 @@ impl CatalogTokenizer {
     pub(crate) fn new() -> Self {
         let en_stemmer = DefaultTokenizer::builder()
             .language_mode(Language::English)
-            .normalization(true)
+            .normalization(false) // raw_terms already normalized the entire input.
             .stemming(true)
             .stopwords(false)
             .build();
@@ -29,6 +29,11 @@ impl CatalogTokenizer {
 
     /// Stem a single lowercased Latin/ASCII token using `bm25`'s Snowball English stemmer.
     pub(crate) fn stem_word(&self, word: &str) -> String {
+        // Keep author lookups apart from the paper-index synonym group.
+        // Snowball otherwise folds both "researcher" and "research" to "research".
+        if matches!(word, "researcher" | "researchers") {
+            return "researcher".to_owned();
+        }
         if word.len() <= 2 || !word.is_ascii() {
             return word.to_owned();
         }
@@ -43,45 +48,51 @@ impl CatalogTokenizer {
     /// Split a text into raw normalized semantic units (Latin/number words + CJK bigrams),
     /// returning `(raw_lower, stemmed)` pairs for Latin words and `(gram, gram)` for CJK.
     pub(crate) fn analyze_terms(&self, input_text: &str) -> Vec<(String, String)> {
-        let norm: String = input_text.nfkc().collect();
+        Self::raw_terms(input_text)
+            .into_iter()
+            .map(|raw| {
+                let stem = self.stem_word(&raw);
+                (raw, stem)
+            })
+            .collect()
+    }
+
+    pub(crate) fn raw_terms(input_text: &str) -> Vec<String> {
         let mut out = Vec::new();
         let mut latin_buf = String::new();
         let mut cjk_buf: Vec<char> = Vec::new();
 
-        let flush_latin = |buf: &mut String, out: &mut Vec<(String, String)>| {
+        let flush_latin = |buf: &mut String, out: &mut Vec<String>| {
             if buf.is_empty() {
                 return;
             }
-            for part in split_camel_case(buf) {
+            split_camel_case(buf, |part| {
                 let lower = part.to_lowercase();
-                if lower.is_empty() || STOPWORDS.contains(&lower.as_str()) {
-                    continue;
+                if !STOPWORDS.contains(&lower.as_str()) {
+                    out.push(lower);
                 }
-                let stem = self.stem_word(&lower);
-                out.push((lower, stem));
-            }
+            });
             buf.clear();
         };
 
-        let flush_cjk = |buf: &mut Vec<char>, out: &mut Vec<(String, String)>| {
+        let flush_cjk = |buf: &mut Vec<char>, out: &mut Vec<String>| {
             if buf.is_empty() {
                 return;
             }
             if buf.len() == 1 {
-                let s = buf[0].to_string();
-                out.push((s.clone(), s));
+                out.push(buf[0].to_string());
             } else {
                 for w in buf.windows(2) {
                     let mut gram = String::with_capacity(6);
                     gram.push(w[0]);
                     gram.push(w[1]);
-                    out.push((gram.clone(), gram));
+                    out.push(gram);
                 }
             }
             buf.clear();
         };
 
-        for ch in norm.chars() {
+        for ch in input_text.nfkc() {
             if is_cjk(ch) {
                 flush_latin(&mut latin_buf, &mut out);
                 cjk_buf.push(ch);
@@ -99,50 +110,25 @@ impl CatalogTokenizer {
     }
 }
 
-impl Default for CatalogTokenizer {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
-impl Tokenizer for CatalogTokenizer {
-    fn tokenize(&self, input_text: &str) -> Vec<String> {
-        let mut tokens = Vec::new();
-        for (raw, stem) in self.analyze_terms(input_text) {
-            tokens.push(stem);
-            // Keep raw form too if distinct and short/acronym-like or identifier-helpful,
-            // wait: emitting only stem keeps BM25 TF clean while exact matches share stems.
-            // For raw != stem where raw is an acronym/proper term, stem is deterministic for both doc & query.
-            let _ = raw;
-        }
-        tokens
-    }
-}
-
 /// Split camelCase / PascalCase runs (`fetchBatch` -> `["fetch", "Batch"]`, `HTMLParser` -> `["HTML", "Parser"]`).
-fn split_camel_case(word: &str) -> Vec<&str> {
-    if word.is_empty() {
-        return Vec::new();
-    }
-    let chars: Vec<(usize, char)> = word.char_indices().collect();
-    if chars.len() <= 1 {
-        return vec![word];
-    }
-    let mut parts = Vec::new();
+fn split_camel_case(word: &str, mut emit: impl FnMut(&str)) {
+    let mut chars = word.char_indices().peekable();
+    let Some((_, mut prev)) = chars.next() else {
+        return;
+    };
     let mut start = 0;
-    for i in 1..chars.len() {
-        let prev = chars[i - 1].1;
-        let curr = chars[i].1;
-        let next = chars.get(i + 1).map(|(_, c)| *c);
+    while let Some((i, curr)) = chars.next() {
         let split_here = (prev.is_lowercase() && curr.is_uppercase())
-            || (prev.is_uppercase() && curr.is_uppercase() && next.is_some_and(char::is_lowercase));
+            || (prev.is_uppercase()
+                && curr.is_uppercase()
+                && chars.peek().is_some_and(|(_, next)| next.is_lowercase()));
         if split_here {
-            parts.push(&word[start..chars[i].0]);
-            start = chars[i].0;
+            emit(&word[start..i]);
+            start = i;
         }
+        prev = curr;
     }
-    parts.push(&word[start..]);
-    parts
+    emit(&word[start..]);
 }
 
 /// True for CJK Unified Ideographs, Kana, and Hangul syllables.

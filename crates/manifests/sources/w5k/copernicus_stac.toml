@@ -17,13 +17,14 @@ url = "https://stac.dataspace.copernicus.eu/v1/search"
 headers = { Accept = "application/json" }
 response = "json"
 returns = "records"
-body = { kind = "json", jaq = "({ collections: [($p.collection // \"sentinel-2-l2a\")] } + (if ($p.datetime // \"\") != \"\" then { datetime: $p.datetime } else {} end) + { fields: { exclude: [\"assets\"] }, limit: ($p.limit // 10) } + (if ($p.cursor // \"\") != \"\" then { token: $p.cursor } else {} end))" }
+body = { kind = "json", jaq = "({ collections: [($p.collection // $p.query // \"sentinel-2-l2a\")] } + (if ($p.datetime // \"\") != \"\" then { datetime: $p.datetime } else {} end) + { fields: { exclude: [\"assets\"] }, limit: ($p.limit // 10) } + (if ($p.cursor // \"\") != \"\" then { token: $p.cursor } else {} end))" }
 paginate = { style = "token", param = "cursor", max_pages = 3 }
-probe = { params = { collection = "sentinel-2-l2a", datetime = "2026-11-01T00:00:00Z/2026-11-25T23:59:59Z", limit = 2 }, min_results = 2, fixture = "fixtures/w5k/copernicus_stac/search/default.json" }
+probe = { params = { query = "sentinel-2-l2a", datetime = "2026-11-01T00:00:00Z/2026-11-25T23:59:59Z", limit = 2 }, min_results = 2, fixture = "fixtures/w5k/copernicus_stac/search/default.json" }
 examples = ['source.call("copernicus_stac.search", { collection: "sentinel-2-l2a", datetime: "2026-11-01T00:00:00Z/2026-11-25T23:59:59Z", limit: 5 })']
 
 [op.search.params]
-collection = { type = "string", required = true, default = "sentinel-2-l2a", in = "body", doc = "STAC collection ID e.g. sentinel-2-l2a, sentinel-1-grd, sentinel-3-olci-1-efr-nrt" }
+query = { type = "string", in = "body", doc = "Collection ID for search, e.g. sentinel-1-grd. Defaults to sentinel-2-l2a." }
+collection = { type = "string", in = "body", doc = "Overrides query with an explicit STAC collection ID e.g. sentinel-2-l2a, sentinel-1-grd, sentinel-3-olci-1-efr-nrt" }
 datetime = { type = "string", in = "body", doc = "ISO-8601 instant or interval e.g. 2026-11-01T00:00:00Z/2026-11-25T23:59:59Z" }
 limit = { type = "int", default = 10, min = 1, max = 50, in = "body", doc = "Maximum STAC items returned" }
 cursor = { type = "string", in = "body", doc = "Next-page STAC token from previous response" }

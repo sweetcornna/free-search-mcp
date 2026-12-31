@@ -1,0 +1,29 @@
+{
+  "version": 1,
+  "source": "python_releases",
+  "op": "search",
+  "recordedAt": "2026-12-31T13:01:23Z",
+  "exchanges": [
+    {
+      "request": {
+        "method": "GET",
+        "url": "https://www.python.org/api/v2/downloads/release/?is_published=true&pre_release=false&version=3",
+        "headersSubset": {
+          "accept": "application/json"
+        },
+        "bodySha256": null
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "content-type",
+            "application/json"
+          ]
+        ],
+        "bodyText": "[{\"name\":\"Python 3.12.5\",\"slug\":\"python-3125\",\"version\":3,\"is_published\":true,\"is_latest\":false,\"release_date\":\"2024-08-06T21:02:39Z\",\"pre_release\":false,\"release_page\":null,\"release_notes_url\":\"https://docs.python.org/release/3.12.5/whatsnew/changelog.html#python-3-12-5\",\"show_on_download_page\":true,\"resource_uri\":\"https://www.python.org/api/v2/downloads/release/919/\"},{\"name\":\"Python 3.13.12\",\"slug\":\"python-31312\",\"version\":3,\"is_published\":true,\"is_latest\":false,\"release_date\":\"2026-02-03T21:17:10Z\",\"pre_release\":false,\"release_page\":null,\"release_notes_url\":\"https://docs.python.org/release/3.13.12/whatsnew/changelog.html\",\"show_on_download_page\":true,\"resource_uri\":\"https://www.python.org/api/v2/downloads/release/1091/\"},{\"name\":\"Python 3.13.2\",\"slug\":\"python-3132\",\"version\":3,\"is_published\":true,\"is_latest\":false,\"release_date\":\"2025-02-04T18:49:48Z\",\"pre_release\":false,\"release_page\":null,\"release_notes_url\":\"https://docs.python.org/release/3.13.2/whatsnew/changelog.html#python-3-13-2\",\"show_on_download_page\":true,\"resource_uri\":\"https://www.python.org/api/v2/downloads/release/971/\"},{\"name\":\"Python 3.15.2\",\"slug\":\"python-3152\",\"version\":3,\"is_published\":true,\"is_latest\":false,\"release_date\":\"2026-10-25T04:15:38Z\",\"pre_release\":false,\"release_page\":null,\"release_notes_url\":\"https://docs.python.org/release/3.15.2/whatsnew/changelog.html\",\"show_on_download_page\":true,\"resource_uri\":\"https://www.python.org/api/v2/downloads/release/1170/\"},{\"name\":\"Python 3.15.3\",\"slug\":\"python-3153\",\"version\":3,\"is_published\":true,\"is_latest\":true,\"release_date\":\"2026-12-08T15:34:24Z\",\"pre_release\":false,\"release_page\":null,\"release_notes_url\":\"https://docs.python.org/release/3.15.3/whatsnew/changelog.html\",\"show_on_download_page\":true,\"resource_uri\":\"https://www.python.org/api/v2/downloads/release/1175/\"},{\"name\":\"Python 3.9.9\",\"slug\":\"python-399\",\"version\":3,\"is_published\":true,\"is_latest\":false,\"release_date\":\"2021-11-15T21:41:58Z\",\"pre_release\":false,\"release_page\":null,\"release_notes_url\":\"https://docs.python.org/release/3.9.9/whatsnew/changelog.html\",\"show_on_download_page\":true,\"resource_uri\":\"https://www.python.org/api/v2/downloads/release/669/\"}]",
+        "bodyB64": null
+      }
+    }
+  ]
+}

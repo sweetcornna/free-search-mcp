@@ -27,8 +27,8 @@ use actor::{ActorHandle, Cmd, db_disk_size};
 use async_trait::async_trait;
 use bytes::Bytes;
 use fsm_core::{
-    CacheHit, Config, DownloadResult, FsmError, HealthRecord, PageResult, RetractionNotice,
-    ScholarlyWork, SearchResponse, StoreApi,
+    CacheHit, CacheHitFilter, Config, DownloadResult, FsmError, HealthRecord, PageResult,
+    RetractionNotice, ScholarlyWork, SearchResponse, StoreApi,
 };
 use serde_json::Value;
 use std::path::{Path, PathBuf};
@@ -167,20 +167,12 @@ impl SqliteStore {
     ///
     /// Safe to call repeatedly; any subsequent operation lazily re-opens the actor.
     pub async fn close(&self) -> Result<(), FsmError> {
-        let handle = {
-            let mut guard = self.inner.actor.write().await;
-            guard.take()
-        };
-        if let Some(mut handle) = handle {
-            let (tx, rx) = oneshot::channel();
-            let _ = handle.tx.send(Cmd::Close { reply: tx }).await;
-            let _ = rx.await;
-            if let Some(join) = handle.thread.take() {
-                let _ = tokio::task::spawn_blocking(move || {
-                    let _ = join.join();
-                })
-                .await;
-            }
+        // Existing senders may still be enqueuing work. Drain them before a
+        // subsequent call can open another writer on the same database.
+        let mut guard = self.inner.actor.write().await;
+        if let Some(handle) = guard.take() {
+            drop(handle.tx);
+            let _ = tokio::task::spawn_blocking(move || handle.thread.join()).await;
         }
         Ok(())
     }
@@ -270,6 +262,7 @@ impl SqliteStore {
         tx.send(Cmd::MaintainCount { reply: reply_tx })
             .await
             .map_err(|_| FsmError::internal("store_actor_closed", "store actor channel closed"))?;
+        drop(tx);
         reply_rx
             .await
             .map_err(|_| FsmError::internal("store_actor_closed", "store actor dropped reply"))
@@ -316,6 +309,7 @@ impl SqliteStore {
         tx.send(build(reply_tx))
             .await
             .map_err(|_| FsmError::internal("store_actor_closed", "store actor channel closed"))?;
+        drop(tx);
         reply_rx
             .await
             .map_err(|_| FsmError::internal("store_actor_closed", "store actor dropped reply"))?
@@ -325,9 +319,25 @@ impl SqliteStore {
 #[async_trait]
 impl StoreApi for SqliteStore {
     async fn cache_search(&self, fts_query: &str, limit: u32) -> Result<Vec<CacheHit>, FsmError> {
+        self.cache_search_filtered(fts_query, limit, None, None)
+            .await
+    }
+
+    async fn cache_search_filtered(
+        &self,
+        fts_query: &str,
+        limit: u32,
+        max_age_s: Option<u64>,
+        accept: Option<Box<CacheHitFilter>>,
+    ) -> Result<Vec<CacheHit>, FsmError> {
+        if fts_query.trim().is_empty() || limit == 0 || max_age_s == Some(0) {
+            return Ok(Vec::new());
+        }
         self.call(|reply| Cmd::CacheSearch {
             fts_query: fts_query.to_owned(),
             limit,
+            max_age_s,
+            accept,
             reply,
         })
         .await
@@ -338,6 +348,9 @@ impl StoreApi for SqliteStore {
         url: &str,
         max_age_s: Option<u64>,
     ) -> Result<Option<PageResult>, FsmError> {
+        if max_age_s == Some(0) {
+            return Ok(None);
+        }
         self.call(|reply| Cmd::GetPage {
             url: url.to_owned(),
             max_age_s,
@@ -347,9 +360,27 @@ impl StoreApi for SqliteStore {
     }
 
     async fn put_page(&self, page: &PageResult, ttl_s: u64) -> Result<(), FsmError> {
+        self.put_page_with_aliases(page, &[], ttl_s).await
+    }
+
+    async fn put_page_with_aliases(
+        &self,
+        page: &PageResult,
+        aliases: &[&str],
+        ttl_s: u64,
+    ) -> Result<(), FsmError> {
         self.call(|reply| Cmd::PutPage {
             page: Box::new(page.clone()),
+            aliases: aliases.iter().map(|&url| url.to_owned()).collect(),
             ttl_s,
+            reply,
+        })
+        .await
+    }
+
+    async fn invalidate_pages(&self, urls: &[&str]) -> Result<(), FsmError> {
+        self.call(|reply| Cmd::InvalidatePages {
+            urls: urls.iter().map(|&url| url.to_owned()).collect(),
             reply,
         })
         .await
@@ -386,6 +417,9 @@ impl StoreApi for SqliteStore {
         key: &str,
         max_age_s: Option<u64>,
     ) -> Result<Option<(SearchResponse, u64)>, FsmError> {
+        if max_age_s == Some(0) {
+            return Ok(None);
+        }
         self.call(|reply| Cmd::SearchCacheGet {
             key: key.to_owned(),
             max_age_s,
@@ -413,8 +447,20 @@ impl StoreApi for SqliteStore {
         &self,
         key: &str,
     ) -> Result<Option<(Bytes, Option<String>, Option<String>)>, FsmError> {
+        self.api_cache_get_with_age(key, None).await
+    }
+
+    async fn api_cache_get_with_age(
+        &self,
+        key: &str,
+        max_age_s: Option<u64>,
+    ) -> Result<Option<(Bytes, Option<String>, Option<String>)>, FsmError> {
+        if max_age_s == Some(0) {
+            return Ok(None);
+        }
         self.call(|reply| Cmd::ApiCacheGet {
             key: key.to_owned(),
+            max_age_s,
             reply,
         })
         .await
@@ -445,8 +491,20 @@ impl StoreApi for SqliteStore {
         &self,
         canonical_key_or_pid: &str,
     ) -> Result<Option<ScholarlyWork>, FsmError> {
+        self.scholar_get_with_age(canonical_key_or_pid, None).await
+    }
+
+    async fn scholar_get_with_age(
+        &self,
+        canonical_key_or_pid: &str,
+        max_age_s: Option<u64>,
+    ) -> Result<Option<ScholarlyWork>, FsmError> {
+        if max_age_s == Some(0) {
+            return Ok(None);
+        }
         self.call(|reply| Cmd::ScholarGet {
             canonical_key_or_pid: canonical_key_or_pid.to_owned(),
+            max_age_s,
             reply,
         })
         .await

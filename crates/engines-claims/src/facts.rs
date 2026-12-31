@@ -2,6 +2,7 @@
 //! from `src/search_mcp/engines/facts.py`, `base.py::detect_query_region`, and
 //! `jsonapi.py::clip`.
 
+use fsm_core::ext::w1d::{historical_release, package_registry, runtime_release};
 use jiff::Timestamp;
 use jiff::tz::TimeZone;
 use regex::Regex;
@@ -385,6 +386,81 @@ pub fn candidate_names(query: &str, limit: usize) -> Vec<String> {
     seen
 }
 
+/// Runtime names in a version question, in input order. A package name or
+/// explicit registry cue makes the language an ecosystem hint instead.
+pub fn runtime_products(query: &str) -> Vec<&'static str> {
+    let mut products = Vec::new();
+    for token in TOKEN_RE.find_iter(query) {
+        let word = token.as_str().to_ascii_lowercase();
+        let id = match word.as_str() {
+            name if let Some((product, _)) = runtime_release(name) => product,
+            "npm" | "pypi" | "pip" | "cargo" | "crate" | "crates" | "package" | "library" => {
+                return Vec::new();
+            }
+            "compare" | "vs" | "versus" | "s" | "lts" => continue,
+            w if STOP_WORDS.contains(w)
+                || w.bytes().all(|b| b.is_ascii_digit())
+                || VERSION_LIKE.is_match(w) =>
+            {
+                continue;
+            }
+            _ => return Vec::new(),
+        };
+        if !products.contains(&id) {
+            products.push(id);
+        }
+    }
+    products
+}
+
+/// Identify the packages in a version comparison. Keep candidate_names
+/// literal for source calls that intentionally look up a package named 'vs'.
+pub fn version_package_names(query: &str) -> Vec<String> {
+    let q = clip_query(query);
+    if !version_question(q)
+        || lifecycle_question(q)
+        || historical_release(q)
+        || !runtime_products(q).is_empty()
+    {
+        return Vec::new();
+    }
+    let mut names = candidate_names(q, usize::MAX);
+    names.retain(|name| !matches!(name.as_str(), "pypi.org" | "crates.io" | "npmjs.com"));
+    if names.len() > 1 {
+        names.retain(|name| {
+            !matches!(
+                name.as_str(),
+                "packages" | "libraries" | "node.js" | "nodejs" | "pnpm" | "yarn"
+            )
+        });
+    }
+    if names.len() >= 3 && names[0] == "compare" {
+        names.remove(0);
+    }
+    if names.len() >= 3 {
+        names.retain(|name| !matches!(name.as_str(), "vs" | "versus"));
+    }
+    names.truncate(3);
+    names
+}
+
+/// PyPI folds runs of separators, Cargo equates hyphens and underscores,
+/// and npm keeps punctuation (including the scope) significant.
+pub fn package_matches(source: &str, package: &str, name: &str) -> bool {
+    if package.eq_ignore_ascii_case(name) {
+        return true;
+    }
+    let normalize = |word: &str| match source {
+        "pypi" => word
+            .split(['-', '_', '.'])
+            .filter(|s| !s.is_empty())
+            .collect::<Vec<_>>()
+            .join("-"),
+        _ => word.replace('_', "-"),
+    };
+    source != "npm" && normalize(package).eq_ignore_ascii_case(&normalize(name))
+}
+
 // ---------------------------------------------------------------------------
 // Date & number formatting
 // ---------------------------------------------------------------------------
@@ -543,10 +619,25 @@ fn trim_decimal_zeros(s: &str) -> &str {
 // ---------------------------------------------------------------------------
 
 static VERSION_ASK: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?i)\b(versions?|release[ds]?|changelog|latest stable)\b|最新(?:稳定)?版|版本")
+        .expect("version_ask regex")
+});
+
+static LIFECYCLE_ASK: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?i)\b(eol|end[- ]of[- ]life|lifecycle|lts|supported|support ends?|still (?:supported|maintained))\b|停止支持|支持到|支持周期|生命周期|还(?:在|有)?(?:维护|支持)")
+        .expect("lifecycle_ask regex")
+});
+
+static UPDATE_ASK: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?i)\b(latest|newest|current|stable|upgrade|updated?)\b|最新|发布|更新|升级")
+        .expect("update_ask regex")
+});
+
+static PACKAGE_HINT: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(
-        r"(?i)\b(latest|newest|current|stable|version|versions|release|released|releases|changelog|upgrade|update|updated|eol|end[- ]of[- ]life|lifecycle|supported|support ends?|still (?:supported|maintained))\b|最新|版本|发布|更新|升级|停止支持|支持到|支持周期|生命周期|还(?:在|有)?(?:维护|支持)",
+        r"(?i)\b(package|library|module|framework|plugin|sdk|cli)\b|软件包|依赖包|插件|软件库",
     )
-    .expect("version_ask regex")
+    .expect("package_hint regex")
 });
 
 static ECOSYSTEMS: LazyLock<Vec<(&'static str, Regex)>> = LazyLock::new(|| {
@@ -557,7 +648,7 @@ static ECOSYSTEMS: LazyLock<Vec<(&'static str, Regex)>> = LazyLock::new(|| {
         ),
         (
             "npm",
-            Regex::new(r"(?i)\b(npm|node|nodejs|node\.js|javascript|typescript|js|yarn|pnpm)\b")
+            Regex::new(r"(?i)\b(npm|node|nodejs|node\.js|javascript|typescript|js|yarn|pnpm)\b|(?:^|[^\w@.-])@[a-z0-9][a-z0-9._-]*/[a-z0-9][a-z0-9._-]*")
                 .expect("re"),
         ),
         (
@@ -602,11 +693,25 @@ static ECOSYSTEMS: LazyLock<Vec<(&'static str, Regex)>> = LazyLock::new(|| {
 
 /// Whether the question asks which version, release or support state.
 pub fn version_question(query: &str) -> bool {
+    // Recency words alone also occur in clock, weather, price and news queries.
+    // Require a software cue before sending these to a package registry.
     VERSION_ASK.is_match(query)
+        || lifecycle_question(query)
+        || (UPDATE_ASK.is_match(query)
+            && (PACKAGE_HINT.is_match(query)
+                || ECOSYSTEMS.iter().any(|(_, re)| re.is_match(query))))
+}
+
+/// A lifecycle answer requires release cycles and support dates, not a package version.
+pub fn lifecycle_question(query: &str) -> bool {
+    LIFECYCLE_ASK.is_match(query)
 }
 
 /// Package ecosystems the question names: `{"pypi"}`, `{"npm", "docker"}`, ...
 pub fn ecosystem_hints(query: &str) -> HashSet<&'static str> {
+    if let Some(registry) = package_registry(query) {
+        return HashSet::from([registry]);
+    }
     ECOSYSTEMS
         .iter()
         .filter(|(_, rx)| rx.is_match(query))
@@ -784,7 +889,7 @@ pub fn zh_country_by_iso2(iso2: &str) -> Option<&'static str> {
 
 /// Find the byte offset of `needle` inside `haystack` where neither the
 /// preceding nor following byte is an ASCII lowercase letter (`(?<![a-z])...(?![a-z])`).
-pub(crate) fn find_ascii_letter_bounded(haystack: &str, needle: &str) -> Option<usize> {
+pub fn find_ascii_letter_bounded(haystack: &str, needle: &str) -> Option<usize> {
     if needle.is_empty() {
         return None;
     }

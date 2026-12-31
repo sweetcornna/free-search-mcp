@@ -1,0 +1,33 @@
+{
+  "version": 1,
+  "source": "gopher_forum",
+  "op": "search",
+  "recordedAt": "2026-12-31T09:21:48Z",
+  "exchanges": [
+    {
+      "request": {
+        "method": "GET",
+        "url": "https://forum.golangbridge.org/search.json?q=goroutine",
+        "headersSubset": {
+          "accept": "application/json"
+        },
+        "bodySha256": null
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "cache-control",
+            "no-cache, no-store"
+          ],
+          [
+            "content-type",
+            "application/json; charset=utf-8"
+          ]
+        ],
+        "bodyText": "{\"posts\":[{\"id\":38128,\"created_at\":\"2019-06-26T16:58:30.178Z\",\"like_count\":1,\"blurb\":\"Timeout handler moves ServeHTTP execution on a new goroutine, but not able to kill that goroutine after the timer ends. On every request, it creates two goroutines, but ServeHTTP goroutines never kill with cont...\",\"post_number\":1,\"topic_id\":14258},{\"id\":67443,\"created_at\":\"2022-01-17T17:54:05.885Z\",\"like_count\":0,\"blurb\":\"Getting the following error while running the below code. fatal error: all goroutines are asleep - deadlock! goroutine 1 [chan receive]: main.main() Link: https://go.dev/play/p/2zey2TNZmv2 Note: I am getting this error while reading f...\",\"post_number\":1,\"topic_id\":26132}],\"topics\":[{\"id\":14258,\"title\":\"[goroutine leaks] http.TimeoutHandler does not kill respective ServeHTTP goroutine\",\"slug\":\"goroutine-leaks-http-timeouthandler-does-not-kill-respective-servehttp-goroutine\",\"posts_count\":2,\"created_at\":\"2019-06-26T16:58:30.074Z\",\"last_posted_at\":\"2019-07-01T10:58:08.515Z\"},{\"id\":26132,\"title\":\"Fatal error: all goroutines are asleep when reading from channel on main goroutine\",\"slug\":\"fatal-error-all-goroutines-are-asleep-when-reading-from-channel-on-main-goroutine\",\"posts_count\":2,\"created_at\":\"2022-01-17T17:54:05.771Z\",\"last_posted_at\":\"2022-01-17T18:34:30.930Z\"}],\"grouped_search_result\":{\"more_full_page_results\":true,\"term\":\"goroutine\"}}",
+        "bodyB64": null
+      }
+    }
+  ]
+}

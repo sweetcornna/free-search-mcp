@@ -1,0 +1,33 @@
+{
+  "version": 1,
+  "source": "godot_forum",
+  "op": "search",
+  "recordedAt": "2026-12-31T09:22:36Z",
+  "exchanges": [
+    {
+      "request": {
+        "method": "GET",
+        "url": "https://forum.godotengine.org/search.json?q=AnimationTree",
+        "headersSubset": {
+          "accept": "application/json"
+        },
+        "bodySha256": null
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "content-type",
+            "application/json; charset=utf-8"
+          ],
+          [
+            "cache-control",
+            "no-cache, no-store"
+          ]
+        ],
+        "bodyText": "{\"posts\":[{\"id\":116195,\"created_at\":\"2024-02-18T14:13:53.409Z\",\"like_count\":0,\"blurb\":\"Godot Version 4.2 Question Hello all I have AnimationTree which i change the state of the animations based on condition I have 2 animations that are active \\\"run\\\" and \\\"attack\\\" , the scene start with \\\"run\\\" ani...\",\"post_number\":1,\"topic_id\":48164},{\"id\":282002,\"created_at\":\"2025-05-12T20:30:43.933Z\",\"like_count\":4,\"blurb\":\"These are tested personal samples/notes in-progress that may evolve into examples or a demonstration for general use. Here we create AnimationTree under male_base_mesh , assign BlendTree as tree_root , then we setup animations from AnimationPlayer and connect one of the animations to the output...\",\"post_number\":1,\"topic_id\":110728}],\"topics\":[{\"id\":48164,\"title\":\"AnimationTree parameters/conditions doesn't get back to previous state\",\"slug\":\"animationtree-parameters-conditions-doesnt-get-back-to-previous-state\",\"posts_count\":3,\"created_at\":\"2024-02-18T14:13:53.299Z\",\"last_posted_at\":\"2024-02-18T20:28:56.766Z\"},{\"id\":110728,\"title\":\"[Journal/Samples] How to setup AnimationTree by code\",\"slug\":\"journal-samples-how-to-setup-animationtree-by-code\",\"posts_count\":3,\"created_at\":\"2025-05-12T20:30:43.877Z\",\"last_posted_at\":\"2025-05-16T05:27:44.263Z\"}],\"grouped_search_result\":{\"more_full_page_results\":true,\"term\":\"AnimationTree\"}}",
+        "bodyB64": null
+      }
+    }
+  ]
+}

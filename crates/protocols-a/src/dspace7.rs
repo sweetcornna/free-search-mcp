@@ -15,6 +15,7 @@ use std::collections::BTreeMap;
 use url::Url;
 
 const KIND: &str = "dspace7";
+const MAX_PAGE: u64 = 10_000;
 const DIALECT_KEYS: &[&str] = &["api_prefix", "scope_uuid", "dso_type"];
 const DEFAULT_API_PREFIX: &str = "/server/api";
 
@@ -38,7 +39,8 @@ impl Dspace7Adapter {
                     .with_range(1.0, 50.0),
             )
             .with_param(
-                Param::new("page", ParamType::Int, "0-based page number").with_range(0.0, 10_000.0),
+                Param::new("page", ParamType::Int, "0-based page number")
+                    .with_range(0.0, MAX_PAGE as f64),
             )
             .with_param(Param::new(
                 "sort",
@@ -64,7 +66,7 @@ impl Dspace7Adapter {
     ) -> Result<ProtocolOutput, FsmError> {
         let query = req_str(params, "query")?;
         let limit = opt_limit(params, "limit", 10, 1, 50)?;
-        let page = opt_int(params, "page", 0, 10_000)?;
+        let page = opt_int(params, "page", 0, MAX_PAGE as i64)?;
         let sort = opt_str(params, "sort")?;
 
         let api_prefix = effective_api_prefix(&cx.dialect)?;
@@ -127,10 +129,11 @@ impl Dspace7Adapter {
         }
 
         let next_cursor = search_result.get("page").and_then(|p| {
+            let requested = page.unwrap_or(0) as u64;
             let num = p.get("number")?.as_u64()?;
             let total_pages = p.get("totalPages")?.as_u64()?;
             num.checked_add(1)
-                .filter(|&next| next < total_pages)
+                .filter(|&next| next > requested && next < total_pages && next <= MAX_PAGE)
                 .map(|next| next.to_string())
         });
 

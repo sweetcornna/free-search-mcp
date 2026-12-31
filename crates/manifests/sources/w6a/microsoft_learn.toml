@@ -1,0 +1,46 @@
+id = "microsoft_learn"
+name = "Microsoft Learn Documentation"
+summary = "Microsoft platform and API documentation for Azure, PowerShell, Windows, .NET, Microsoft 365 and related products in multiple languages."
+aliases = ["ms learn", "microsoft docs", "learn.microsoft.com", "微软文档", "微软技术文档"]
+home_url = "https://learn.microsoft.com/"
+tier = 1
+scopes = ["docs"]
+caps = ["search"]
+transport = "plain"
+pool_role = "scope_only"
+limits = { rps = 2.0, burst = 4, concurrency = 2, timeout_ms = 6000, cache_ttl_s = 3600, host_bucket = "learn.microsoft.com" }
+
+[claims]
+keywords = ["microsoft learn", "azure functions", "powershell", "微软文档"]
+
+[op.search]
+summary = "Search Microsoft Learn and return localized documentation with the last update date."
+method = "GET"
+url = "https://learn.microsoft.com/api/search"
+headers = { Accept = "application/json" }
+response = "json"
+returns = "records"
+probe = { params = { query = "PowerShell", limit = 3 }, min_results = 2, fixture = "fixtures/w6a/microsoft_learn/search/default.json" }
+examples = ['source.call("microsoft_learn.search", { query: "PowerShell", limit: 3 })']
+
+[op.search.params]
+query = { type = "string", required = true, to = "search", doc = "Microsoft product, service, API or task" }
+limit = { type = "int", default = 10, min = 1, max = 30, to = "$top", doc = "Maximum results to return" }
+lang = { type = "string", default = "en-us", to = "locale", doc = "Language or locale such as zh, zh-cn or en-us" }
+offset = { type = "int", min = 0, to = "$skip", doc = "Number of results to skip" }
+
+[op.search.map]
+error = ".error.details[0].message // .error.message"
+items = '''.results[] | select(.title and .url) | {
+  title: (.title | collapse_ws),
+  url,
+  description: ((.description // "" | collapse_ws | ltrimstr("Documentation index: https://learn.microsoft.com/llms.txt "))[0:600]),
+  category, products,
+  updated: (.lastUpdatedDate | parse_date)
+}'''
+hit = '''{
+  title, url,
+  snippet: .description[0:280],
+  date: .updated,
+  dateSource: "api"
+}'''

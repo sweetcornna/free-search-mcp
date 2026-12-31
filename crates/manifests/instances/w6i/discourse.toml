@@ -1,0 +1,144 @@
+protocol = "discourse"
+
+[[instance]]
+id = "tidb_forum_cn"
+name = "TiDB Community (AskTUG 中文社区)"
+summary = "Chinese TiDB and TiKV discussions on SQL execution plans, distributed transactions, indexing and cluster operations."
+aliases = ["asktug", "asktug.com", "TiDB 中文社区", "TiDB中文社区", "TiDB 论坛", "平凯数据库社区", "pingkai.cn/tidbcommunity/forum"]
+home_url = "https://pingkai.cn/tidbcommunity/forum"
+base_url = "https://pingkai.cn/tidbcommunity/forum"
+scopes = ["forum", "code"]
+caps = ["search"]
+tier = 1
+pool_role = "explicit"
+probe = { op = "search", params = { query = "索引", limit = 2 }, min_results = 1 }
+
+[[instance]]
+id = "swift_forums"
+name = "Swift Forums"
+summary = "Swift language design, evolution proposals, concurrency, compiler diagnostics and Swift Package Manager discussions."
+aliases = ["Swift 论坛", "Swift 社区", "Swift evolution forum", "forums.swift.org"]
+home_url = "https://forums.swift.org"
+base_url = "https://forums.swift.org"
+scopes = ["forum", "code"]
+caps = ["search"]
+tier = 1
+pool_role = "explicit"
+probe = { op = "search", params = { query = "actor isolation", limit = 2 }, min_results = 1 }
+
+[[instance]]
+id = "huggingface_forums"
+name = "Hugging Face Forums"
+summary = "Community discussions about Transformers, Tokenizers, Datasets, the Hugging Face Hub, Spaces and model deployment."
+aliases = ["Hugging Face 论坛", "Hugging Face 社区", "Hugging Face forum", "HF forums", "discuss.huggingface.co"]
+home_url = "https://discuss.huggingface.co"
+base_url = "https://discuss.huggingface.co"
+scopes = ["forum", "code"]
+caps = ["search"]
+tier = 1
+pool_role = "explicit"
+probe = { op = "search", params = { query = "transformers tokenizer", limit = 2 }, min_results = 1 }
+
+[[instance]]
+id = "nvidia_forums"
+name = "NVIDIA Developer Forums"
+summary = "NVIDIA developer discussions about CUDA programming, TensorRT, Jetson, GPU drivers and performance tuning."
+aliases = ["英伟达开发者论坛", "英伟达论坛", "CUDA 论坛", "NVIDIA forum", "CUDA forums", "forums.developer.nvidia.com"]
+home_url = "https://forums.developer.nvidia.com"
+base_url = "https://forums.developer.nvidia.com"
+scopes = ["forum", "code"]
+caps = ["search"]
+tier = 1
+pool_role = "explicit"
+probe = { op = "search", params = { query = "cuda streams", limit = 2 }, min_results = 1 }
+
+[[instance]]
+id = "gopher_forum"
+name = "Go Forum (GoBridge)"
+summary = "Go community discussions of goroutines, channels, modules, tooling and Go application development."
+aliases = ["Go 语言论坛", "Go 论坛", "Golang forum", "GoBridge forum", "forum.golangbridge.org"]
+home_url = "https://forum.golangbridge.org"
+base_url = "https://forum.golangbridge.org"
+scopes = ["forum", "code"]
+caps = ["search"]
+tier = 1
+pool_role = "explicit"
+probe = { op = "search", params = { query = "goroutine", limit = 2 }, min_results = 1 }
+
+[[instance]]
+id = "pymc_discourse"
+name = "PyMC Discourse"
+summary = "PyMC and PyTensor support for Bayesian modeling, posterior predictions, samplers and diagnostics."
+aliases = ["PyMC 论坛", "贝叶斯建模社区", "PyMC forum", "PyTensor forum", "discourse.pymc.io"]
+home_url = "https://discourse.pymc.io"
+base_url = "https://discourse.pymc.io"
+scopes = ["forum", "code"]
+caps = ["search"]
+tier = 1
+pool_role = "explicit"
+probe = { op = "search", params = { query = "posterior predictive", limit = 2 }, min_results = 1 }
+
+[[instance]]
+id = "jupyter_discourse"
+name = "Jupyter Community Forum"
+summary = "JupyterLab, JupyterHub, notebooks, kernels, extensions and Binder deployment discussions."
+aliases = ["Jupyter 论坛", "Jupyter 社区", "JupyterLab forum", "JupyterHub forum", "discourse.jupyter.org"]
+home_url = "https://discourse.jupyter.org"
+base_url = "https://discourse.jupyter.org"
+scopes = ["forum", "code"]
+caps = ["search"]
+tier = 1
+pool_role = "explicit"
+probe = { op = "search", params = { query = "jupyterlab extension", limit = 2 }, min_results = 1 }
+
+[[instance]]
+id = "kubernetes_discuss"
+name = "Discuss Kubernetes"
+summary = "Kubernetes community discussions about cluster administration, deployments, services, ingress and autoscaling."
+aliases = ["Kubernetes 论坛", "K8s 论坛", "Kubernetes forum", "K8s community", "discuss.kubernetes.io"]
+home_url = "https://discuss.kubernetes.io"
+base_url = "https://discuss.kubernetes.io"
+scopes = ["forum", "code"]
+caps = ["search"]
+tier = 1
+pool_role = "explicit"
+probe = { op = "search", params = { query = "horizontal pod autoscaler", limit = 2 }, min_results = 1 }
+
+[[instance]]
+id = "godot_forum"
+name = "Godot Forum"
+summary = "Godot Engine community support for GDScript, scenes, animation, rendering and game development."
+aliases = ["Godot 论坛", "Godot 游戏开发社区", "Godot Engine forum", "GDScript forum", "forum.godotengine.org"]
+home_url = "https://forum.godotengine.org"
+base_url = "https://forum.godotengine.org"
+scopes = ["forum", "code"]
+caps = ["search"]
+tier = 1
+pool_role = "explicit"
+probe = { op = "search", params = { query = "AnimationTree", limit = 2 }, min_results = 1 }
+
+[[instance]]
+id = "posit_forum"
+name = "Posit Community"
+summary = "R and Python discussions about RStudio, tidyverse, ggplot2, Shiny, Quarto and statistical computing."
+aliases = ["R 语言论坛", "RStudio 社区", "Posit forum", "RStudio community", "tidyverse forum", "forum.posit.co"]
+home_url = "https://forum.posit.co"
+base_url = "https://forum.posit.co"
+scopes = ["forum", "code"]
+caps = ["search"]
+tier = 1
+pool_role = "explicit"
+probe = { op = "search", params = { query = "ggplot2 facets", limit = 2 }, min_results = 1 }
+
+[[instance]]
+id = "stan_forums"
+name = "Stan Forums"
+summary = "Stan modeling language, CmdStan, brms, Bayesian inference, hierarchical models and sampling diagnostics."
+aliases = ["Stan 论坛", "Stan 贝叶斯建模", "mc-stan", "CmdStan forum", "brms forum", "discourse.mc-stan.org"]
+home_url = "https://discourse.mc-stan.org"
+base_url = "https://discourse.mc-stan.org"
+scopes = ["forum", "code"]
+caps = ["search"]
+tier = 1
+pool_role = "explicit"
+probe = { op = "search", params = { query = "hierarchical model", limit = 2 }, min_results = 1 }

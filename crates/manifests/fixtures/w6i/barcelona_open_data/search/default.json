@@ -1,0 +1,33 @@
+{
+  "version": 1,
+  "source": "barcelona_open_data",
+  "op": "search",
+  "recordedAt": "2026-12-31T09:22:33Z",
+  "exchanges": [
+    {
+      "request": {
+        "method": "GET",
+        "url": "https://opendata-ajuntament.barcelona.cat/data/api/3/action/package_search?q=transport&rows=2",
+        "headersSubset": {
+          "accept": "application/json"
+        },
+        "bodySha256": null
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "content-type",
+            "application/json;charset=utf-8"
+          ],
+          [
+            "cache-control",
+            "no-cache"
+          ]
+        ],
+        "bodyText": "{\"success\":true,\"result\":{\"count\":76,\"results\":[{\"id\":\"6ea9c163-e907-49fc-b916-bdddd1448e9e\",\"name\":\"transitaeri_flightradar_ppal_pais\",\"title\":\"Number of aircraft operations at the Josep Tarradellas Barcelona-El Prat airport by main destination or origin countries\",\"notes\":\"Number of aircraft operations at the Josep Tarradellas Barcelona-El Prat airport by main destination or origin countries\",\"metadata_modified\":\"2026-03-08T18:57:00.216034\",\"license_id\":\"CC-BY-4.0\",\"license_title\":\"Creative Commons Attribution 4.0\",\"organization\":{\"name\":\"transport\",\"title\":\"Transport\"},\"resources\":[{\"id\":\"3567ecde-a9d6-4478-b776-7872987fc6e6\",\"name\":\"2026_TransitAeri_FlightRadar_Ppal_Pais.csv\",\"format\":\"CSV\",\"url\":\"https://opendata-ajuntament.barcelona.cat/data/dataset/6ea9c163-e907-49fc-b916-bdddd1448e9e/resource/3567ecde-a9d6-4478-b776-7872987fc6e6/download\"}]},{\"id\":\"dd7453d1-8000-4fcf-b4f9-62fc0ba1092c\",\"name\":\"transitaeri_flightradar_ppal_aeroport\",\"title\":\"Number of aircraft operations at the Josep Tarradellas Barcelona-El Prat airport by main destination or origin airports\",\"notes\":\"Number of aircraft operations at the Josep Tarradellas Barcelona-El Prat airport by main destination or origin airports\",\"metadata_modified\":\"2026-03-08T18:58:11.508298\",\"license_id\":\"CC-BY-4.0\",\"license_title\":\"Creative Commons Attribution 4.0\",\"organization\":{\"name\":\"transport\",\"title\":\"Transport\"},\"resources\":[{\"id\":\"745dd048-0590-4808-805a-c2d5d6f53536\",\"name\":\"2026_TransitAeri_FlightRadar_Ppal_Aeroport.csv\",\"format\":\"CSV\",\"url\":\"https://opendata-ajuntament.barcelona.cat/data/dataset/dd7453d1-8000-4fcf-b4f9-62fc0ba1092c/resource/745dd048-0590-4808-805a-c2d5d6f53536/download\"}]}]}}",
+        "bodyB64": null
+      }
+    }
+  ]
+}

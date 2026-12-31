@@ -13,6 +13,7 @@ workspace = true
 [dependencies]
 fsm-core.workspace = true
 fsm-net.workspace = true
+fsm-search.workspace = true
 fsm-store.workspace = true
 serde.workspace = true
 serde_json.workspace = true

@@ -1,0 +1,53 @@
+protocol = "opendatasoft"
+
+[[instance]]
+id = "idfm_open_data"
+name = "Île-de-France Mobilités Open Data"
+summary = "Paris region transport authority datasets covering metro, rail, tram and bus routes, stops and passenger traffic."
+aliases = ["巴黎大区公共交通数据", "IDFM data", "PRIM transport", "Paris metro data", "data.iledefrance-mobilites.fr"]
+home_url = "https://data.iledefrance-mobilites.fr"
+base_url = "https://data.iledefrance-mobilites.fr"
+scopes = ["dataset", "gov"]
+caps = ["search", "lookup", "dataset"]
+tier = 1
+pool_role = "explicit"
+probe = { op = "search", params = { query = "metro", limit = 2 }, min_results = 1 }
+
+[[instance]]
+id = "ile_de_france_data"
+name = "Région Île-de-France Open Data"
+summary = "Paris regional government data on planning, education, public funding, infrastructure and land use."
+aliases = ["法兰西岛大区开放数据", "Paris region open data", "Ile de France data", "data.iledefrance.fr"]
+home_url = "https://data.iledefrance.fr"
+base_url = "https://data.iledefrance.fr"
+scopes = ["dataset", "gov"]
+caps = ["search", "lookup", "dataset"]
+tier = 1
+pool_role = "explicit"
+probe = { op = "search", params = { query = "transport", limit = 2 }, min_results = 1 }
+
+[[instance]]
+id = "melbourne_open_data"
+name = "City of Melbourne Open Data"
+summary = "Municipal datasets for Melbourne, including pedestrian counts, traffic sensors, street trees and urban development."
+aliases = ["墨尔本开放数据", "Melbourne open data", "City of Melbourne data", "data.melbourne.vic.gov.au"]
+home_url = "https://data.melbourne.vic.gov.au"
+base_url = "https://data.melbourne.vic.gov.au"
+scopes = ["dataset", "gov"]
+caps = ["search", "lookup", "dataset"]
+tier = 1
+pool_role = "explicit"
+probe = { op = "search", params = { query = "pedestrian", limit = 2 }, min_results = 1 }
+
+[[instance]]
+id = "brisbane_open_data"
+name = "Brisbane City Council Open Data"
+summary = "Brisbane city datasets on bikeways, transport, planning overlays, local facilities and the urban environment."
+aliases = ["布里斯班开放数据", "Brisbane open data", "Brisbane City Council data", "data.brisbane.qld.gov.au"]
+home_url = "https://data.brisbane.qld.gov.au"
+base_url = "https://data.brisbane.qld.gov.au"
+scopes = ["dataset", "gov"]
+caps = ["search", "lookup", "dataset"]
+tier = 1
+pool_role = "explicit"
+probe = { op = "search", params = { query = "bicycle", limit = 2 }, min_results = 1 }

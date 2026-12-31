@@ -1,0 +1,30 @@
+{
+  "version": 1,
+  "source": "data_gouv_fr",
+  "op": "search",
+  "recordedAt": "2026-12-31T09:31:24Z",
+  "exchanges": [
+    {
+      "request": {
+        "method": "GET",
+        "url": "https://www.data.gouv.fr/api/1/datasets/?page_size=2&q=transport",
+        "headersSubset": {
+          "accept": "application/json",
+          "x-fields": "data{id,title,page,description,last_update,organization{id,name},license,frequency},total"
+        },
+        "bodySha256": null
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "content-type",
+            "application/json"
+          ]
+        ],
+        "bodyText": "{\"data\": [{\"description\": \"Donn\\u00e9es relatives au transport \", \"frequency\": \"unknown\", \"id\": \"53ba5b91a3a729219b7beae9\", \"last_update\": \"2014-09-02T15:44:46.643000+00:00\", \"license\": \"cc-zero\", \"organization\": {\"id\": \"53ae7fc3a3a729709f56d4f4\", \"name\": \"Mairie de Monacia d'Aull\\u00e8ne\"}, \"page\": \"https://www.data.gouv.fr/datasets/transport\", \"title\": \"Transport \"}, {\"description\": \"Ce jeu de donn\\u00e9es contient l'offre de transport du r\\u00e9seau **Via Strada** au format **GTFS** (General Transit Feed Specification), standard ouvert utilis\\u00e9 par les calculateurs d'itin\\u00e9raires et services de mobilit\\u00e9.\\n\\nIl d\\u00e9crit l'offre th\\u00e9orique : op\\u00e9rateurs, lignes, arr\\u00eats, courses et horaires de passage, ainsi que les calendriers de circulation et leurs exceptions.\\n\\nL'archive ZIP rassemble les fichiers texte du standard GTFS (UTF-8), destin\\u00e9e notamment au r\\u00e9f\\u00e9rencement sur le Point d'Acc\\u00e8s National des donn\\u00e9es de mobilit\\u00e9 (PAN) et \\u00e0 l'alimentation des services d'information voyageur.\", \"frequency\": \"threeTimesAYear\", \"id\": \"6425dda513316bf1ecaf7e4a\", \"last_update\": \"2026-12-31T03:31:55+00:00\", \"license\": \"lov2\", \"organization\": {\"id\": \"537d58eea3a72973a2dc026c\", \"name\": \"Collectivit\\u00e9 de Corse\"}, \"page\": \"https://www.data.gouv.fr/datasets/gtfs-transport-via-strada-transports-corse-du-sud\", \"title\": \"GTFS - Transport - Via Strada - Transports Corse du Sud\"}], \"total\": 913}",
+        "bodyB64": null
+      }
+    }
+  ]
+}

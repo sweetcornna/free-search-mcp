@@ -25,6 +25,7 @@ use fsm_core::{
     Bytes, CancellationToken, Config, FsmError, HttpBytes, HttpMethod, HttpRequest, NetClient,
     NetCx, TransportProfile,
 };
+use std::borrow::Cow;
 use std::sync::{Arc, Mutex, Once};
 use std::time::{Duration, Instant, SystemTime};
 use url::Url;
@@ -734,28 +735,24 @@ impl HttpClient {
         };
         let inner = &self.inner;
         // Layers 1–3 on the caller's raw URL (escapes intact), then the query.
-        let first = inner.guard.check_offline(&req.url)?;
-        let mut url = first.url.clone();
+        let mut target = inner.guard.check_offline(&req.url)?;
         if !req.query.is_empty() {
-            let mut q = url.query_pairs_mut();
+            let mut q = target.url.query_pairs_mut();
             for (k, v) in &req.query {
                 q.append_pair(k, v);
             }
         }
-        let label = req.source_id.clone().unwrap_or_else(|| first.host.clone());
-        let key = cx
-            .host_bucket
-            .clone()
-            .or_else(|| req.source_id.clone())
-            .unwrap_or_else(|| first.host.clone());
-        if let Some(left) = inner.limits.penalty(&key) {
-            return Err(FsmError::RateLimited {
-                source_id: label,
-                retry_after_s: Some(left.as_secs().max(1)),
-            });
-        }
-        let budget = deadline.saturating_duration_since(Instant::now());
-        if let Err(wait) = inner.limits.acquire(&key, cx.rps, Some(budget)).await {
+        let label = req.source_id.clone().unwrap_or_else(|| target.host.clone());
+        let key = cx.host_bucket.as_deref().unwrap_or(&label);
+        // A registered bucket still charges a normal request with no rps hint.
+        // Only explicit auxiliary hops share the primary search's token.
+        let permit = if cx.auxiliary {
+            inner.limits.penalty(key).map_or(Ok(()), Err)
+        } else {
+            let budget = deadline.saturating_duration_since(Instant::now());
+            inner.limits.acquire(key, cx.rps, Some(budget)).await
+        };
+        if let Err(wait) = permit {
             return Err(FsmError::RateLimited {
                 source_id: label,
                 retry_after_s: Some(wait.as_secs().max(1)),
@@ -768,20 +765,8 @@ impl HttpClient {
         let mut ephemeral_proxied: Option<Arc<Mutex<CookieJar>>> = None;
         let mut method = req.method;
         let mut body = req.body.clone();
-        let mut headers = req.headers.clone();
-        let mut raw_next: Option<String> = None;
+        let mut headers = Cow::Borrowed(req.headers.as_slice());
         for hop in 0..=MAX_REDIRECTS {
-            let target = if hop == 0 {
-                inner.guard.check_offline(url.as_str())?
-            } else {
-                if let Some(raw) = raw_next.take()
-                    && !inner.guard.allow_private()
-                {
-                    // The server's own spelling: refuse escaped hosts in a Location too.
-                    crate::ssrf::check_raw_authority(&raw)?;
-                }
-                inner.guard.check_offline(url.as_str())?
-            };
             let proxied = self.proxied(&req, &target.host);
             let remote_dns = proxied && inner.s.proxy_resolves_target;
             if target.literal.is_none() && inner.guard.requires_resolution(remote_dns) {
@@ -869,7 +854,7 @@ impl HttpClient {
                 {
                     method = HttpMethod::Get;
                     body = None;
-                    headers.retain(|(k, _)| {
+                    headers.to_mut().retain(|(k, _)| {
                         !k.eq_ignore_ascii_case("content-type")
                             && !k.eq_ignore_ascii_case("content-length")
                             && !k.eq_ignore_ascii_case("content-encoding")
@@ -877,14 +862,16 @@ impl HttpClient {
                     });
                 }
                 if !same_origin(&target.url, &next) {
-                    headers.retain(|(k, _)| {
+                    headers.to_mut().retain(|(k, _)| {
                         !CROSS_ORIGIN_STRIP.iter().any(|s| k.eq_ignore_ascii_case(s))
                             && !req.is_redacted_header(k)
                     });
                 }
-                drop(resp);
-                raw_next = Some(loc);
-                url = next;
+                if !inner.guard.allow_private() {
+                    // Also check the server's own spelling before following a Location.
+                    crate::ssrf::check_raw_authority(&loc)?;
+                }
+                target = inner.guard.check_offline(next.as_str())?;
                 continue;
             }
             if matches!(status, 429 | 503)
@@ -895,7 +882,7 @@ impl HttpClient {
                     .and_then(parse_retry_after)
                 && !after.is_zero()
             {
-                inner.limits.penalize(&key, after);
+                inner.limits.penalize(key, after);
             }
             return self
                 .finish(&mut resp, &req, method, cap, &target, &label, &secrets)
@@ -921,8 +908,9 @@ impl HttpClient {
         deadline: Instant,
     ) -> Result<reqwest::Response, WireError> {
         let inner = &self.inner;
-        let mut headers: Vec<(String, String)> = headers.to_vec();
+        let mut headers = Cow::Borrowed(headers);
         if let Some(c) = cookie {
+            let headers = headers.to_mut();
             match headers
                 .iter_mut()
                 .find(|(k, _)| k.eq_ignore_ascii_case("cookie"))
@@ -1019,7 +1007,7 @@ impl HttpClient {
                     _ => wreq::Method::GET,
                 };
                 let mut rb = client.request(m, target.url.as_str());
-                for (k, v) in extra.iter().chain(&headers) {
+                for (k, v) in extra.iter().chain(headers.iter()) {
                     rb = rb.header(k.as_str(), v.as_str());
                 }
                 if let Some(b) = body {

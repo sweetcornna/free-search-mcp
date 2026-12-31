@@ -1,0 +1,44 @@
+id = "crossref_journals"
+name = "Crossref Journal Directory"
+summary = "Journal title search across Crossref members, including print and electronic ISSNs, publisher names and DOI counts."
+aliases = ["journal search", "crossref journals", "journal ISSN", "期刊检索", "期刊名称"]
+home_url = "https://www.crossref.org/"
+tier = 1
+scopes = ["academic.index"]
+caps = ["search", "venue"]
+transport = "plain"
+pool_role = "scope_only"
+limits = { rps = 5.0, burst = 10, concurrency = 4, timeout_ms = 6000, cache_ttl_s = 86400, host_bucket = "api.crossref.org" }
+
+[op.search]
+summary = "Find journals by title and open the ISSN Portal entry for each matching serial."
+method = "GET"
+url = "https://api.crossref.org/journals"
+headers = { Accept = "application/json" }
+response = "json"
+returns = "records"
+probe = { params = { query = "machine learning", limit = 3 }, min_results = 2, fixture = "fixtures/w6a/crossref_journals/search/default.json" }
+examples = ['source.call("crossref_journals.search", { query: "machine learning", limit: 3 })']
+
+[op.search.params]
+query = { type = "string", required = true, doc = "Journal title or keywords" }
+limit = { type = "int", default = 10, min = 1, max = 50, to = "rows", doc = "Maximum results to return" }
+offset = { type = "int", min = 0, doc = "Number of journals to skip" }
+
+[op.search.map]
+error = 'if .status == "failed" then .message else null end'
+items = '''.message.items[] | select(.title and .ISSN[0]) | {
+  name: (.title | collapse_ws),
+  issn: .ISSN,
+  issnTypes: ."issn-type",
+  publisher,
+  worksCount: .counts."total-dois",
+  url: ("https://portal.issn.org/resource/ISSN/" + .ISSN[0]),
+  sources: ["crossref_journals"]
+}'''
+hit = '''{
+  kind: "record",
+  title: .name,
+  url,
+  snippet: ([.publisher, ("ISSN " + (.issn | join(", ")))] | map(select(. != null and . != "")) | join(" · "))
+}'''

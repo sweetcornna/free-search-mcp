@@ -1,6 +1,6 @@
-# How `free-search-mcp` 1.0 Works
+# How `free-search-mcp` 1.1 Works
 
-`free-search-mcp` 1.0 is a Rust workspace compiled into a single binary
+`free-search-mcp` 1.1 is a Rust workspace compiled into a single binary
 (`free-search-mcp`, alias `search-mcp`). This document explains the three-tool
 MCP surface (`search`, `exec`, `ask`), the QuickJS-NG sandbox, the three-layer
 source model + agent lane, search ranking & hedging, the academic subsystem,
@@ -10,8 +10,7 @@ networking/SSRF, document isolation, and SQLite storage.
 
 ## 1. Three-Tool MCP Surface (`fsm-surface` + `fsm-server`)
 
-Instead of exposing a dozen single-purpose MCP tools (~35 KB of schemas), 1.0
-always exposes exactly **3 tools** (`search`, `exec`, and `ask`), **0 prompts**,
+The server exposes exactly **3 tools** (`search`, `exec`, and `ask`), **0 prompts**,
 **0 resource templates**, and **0 completions** via `rmcp 3.11`:
 
 - `tools/list` compact JSON: **≤ 6,800 B** (three tools).
@@ -72,7 +71,12 @@ with a fresh QuickJS-NG (`rquickjs 0.14`) ES2020 `AsyncRuntime`:
 
 ---
 
-## 3. Three-Layer Source Architecture (500+ Sources)
+## 3. Three-Layer Source Architecture (600+ Sources)
+
+The built-in registry has 608 sources. The 42 native engines, 234 protocol
+instances and 330 declarative sources account for 606. The two remaining
+sources, `codex` and `antigravity`, require sign-in. The catalog also lists
+18 generic adapters and 35 Host APIs as separate entries.
 
 1. **42 Native Rust Engines** (3 isolated crates):
    - `fsm-engines-serp` (13): `duckduckgo`, `bing`, `yahoojp`, `yahoo`,
@@ -85,25 +89,29 @@ with a fresh QuickJS-NG (`rquickjs 0.14`) ES2020 `AsyncRuntime`:
    - `fsm-engines-claims` (14 direct-fact claimants): `imf`, `holidays`,
      `frankfurter`, `cfets`, `coingecko`, `wdi`, `gleif`, `endoflife`,
      `cisakev`, `osv`, `appstore`, `pypi`, `npm`, `crates`.
-2. **18 Generic Protocol Adapters × Curated Instances** (`fsm-protocols-a` +
+2. **18 Generic Protocol Adapters and 234 Curated Instances** (`fsm-protocols-a` +
    `fsm-protocols-b` + `crates/manifests/instances/`):
    - Academic/Repository (9): `oai_pmh`, `dspace7`, `inveniordm`, `dataverse`,
-     `eprints`, `sru`, `mediawiki`, plus repository feeds/adapters.
-   - Data/Web (9): `ckan`, `socrata`, `opendatasoft`, `sparql`, `opensearch`,
-     `discourse`, `wordpress`, `rss_atom`, `activitypub_fediverse`,
-     `shopify_json`, `sitemap`.
+     `eprints`, `sru`, `mediawiki`, `sparql`, `opensearch`.
+   - Data/Web (9): `ckan`, `socrata`, `opendatasoft`, `discourse`,
+     `wordpress_rest`, `rss_atom`, `activitypub_fediverse`, `shopify_json`,
+     `sitemap_llms`.
    - Callable both via curated instance IDs (`source.call`) and ad-hoc URLs
      (`source.protocol(kind, baseUrl, op, params)`).
-3. **Declarative TOML + `jaq` API Manifests** (`fsm-manifests` + `fsm-sources`):
+3. **330 Declarative TOML + `jaq` API Manifests** (`fsm-manifests` + `fsm-sources`):
    - Validated at build time (strict schema + `jaq 3.1` filter syntax) and
-     embedded via `postcard`; runtime compiles `jaq` filters lazily on first
-     use (`< 1 ms` cold start impact).
+     embedded via `postcard`. The server compiles and shares the filters for
+     each operation on first use.
    - Supports static keys, OAuth2 `client_credentials` (in-memory cache only),
      per-op auth overrides, single pre-flight steps, JSON/XML/HTML/CSV/NDJSON
      extraction, GraphQL/SPARQL bodies, and mirror `fallback_urls`.
-4. **Catalog Search (`fsm-catalog`)**: Okapi BM25 (`bm25 2.3`, EN stem + CJK
-   bigrams + EN/ZH synonyms + ID prefix boost) with `rapidfuzz` fallback
-   (`< 0.2 ms`, zero network).
+
+**Catalog search** (`fsm-catalog`) works offline. Listing and describing
+entries use local metadata. Free-text search builds an inverted BM25 index
+on first use, with English stemming, CJK bigrams, English/Chinese synonyms,
+ID and alias matching, and `rapidfuzz` for spelling errors. The keyless filter
+applies to each operation, so public operations on mixed-access sources stay
+discoverable.
 
 ---
 
@@ -113,8 +121,9 @@ with a fresh QuickJS-NG (`rquickjs 0.14`) ES2020 `AsyncRuntime`:
   `["yahoo", "youcom", "mwmbl"]`; locale (`zh` → `so360`/`quark`/`baidu`,
   `ko` → `naver`/`daum`, `ja` elevates `yahoojp`); `freshness=day|week` adds
   `googlenews`.
-- **Direct-Fact Claimants**: `Source::claims()` runs on both `scope="web"` and
-  `scope="code"` (`×5.0` RRF weight).
+- **Direct-Fact Claimants**: `Source::claims()` selects specialists from the
+  registry for web queries and from the selected scope for vertical queries.
+  A direct match gives the first result a `×5.0` weight.
 - **Quorum, Grace & Hedging**: Per-engine timeout `5 s` (hard search ceiling
   `8 s`). Once `≥ 2` healthy engines return and deduped hits `≥ limit`, a
   `400 ms` grace window closes and cancels stragglers without health penalty.
@@ -123,7 +132,8 @@ with a fresh QuickJS-NG (`rquickjs 0.14`) ES2020 `AsyncRuntime`:
 - **Weighted RRF, Dedup & CJK Coherence**: `sum(w / (60.0 + rank))` (`1.0`
   base, `2.0` native scope, `5.0` claimant), canonical host dedup (unwrapping
   Yahoo `r.*` and `rd.*` redirects) + `rapidfuzz::token_set_ratio >= 92` with
-  numeric mismatch guard. The coherence guard (`COHERENCE_MIN=0.3`,
+  numeric mismatch guard. Structured records keep distinct URLs and API
+  anchors even when their titles match. The coherence guard (`COHERENCE_MIN=0.3`,
   `WITNESS_MIN=0.5`) matches CJK bigrams to avoid false positives on CJK web
   engines while still catching Bing decoy buckets.
 - **Health & Rate Limits**: Persisted SQLite circuit breaker (`health_state`),
@@ -145,7 +155,7 @@ with a fresh QuickJS-NG (`rquickjs 0.14`) ES2020 `AsyncRuntime`:
 - **Direct academic dispatch**: `search({ scope: "academic*" })` routes directly
   to `ScholarApi::search` (keyless default pool: `arxiv`, `crossref`,
   `openaire` v3, `europepmc`; sub-scopes add `dblp`, `openreview`, `pubmed`,
-  `clinicaltrials`, `biorxiv`, `zbmath`, `inspire`, `doaj`, `datacite`,
+  `clinicaltrials`, `zbmath`, `inspire`, `doaj`, `datacite`,
   `zenodo`). `CORE v3` stays out of the keyless search pool; S2 and OpenAlex
   top-N single-ID enrichment is capped at concurrency 4 / 800 ms and benches
   until UTC midnight on 429.
@@ -196,5 +206,8 @@ with a fresh QuickJS-NG (`rquickjs 0.14`) ES2020 `AsyncRuntime`:
 - **Storage (`fsm-store`)**: Bundled SQLite (`rusqlite 0.43`, WAL mode, zstd
   compression) at `~/.cache/search-mcp/search-mcp.sqlite` with FTS5 `pages_fts`,
   `search_cache`, `api_cache`, `scholar_works`, `retractions`, `sync_state`,
-  `exec_kv` (64 MiB LRU), `health_state`, and `downloads`. Never opens or
+  `exec_kv` (64 MiB LRU), `health_state`, and `downloads`. Redirects use
+  `page_aliases` to share one body and one full-text entry. The work cache
+  indexes DOI, arXiv, PMID, PMCID, OpenAlex and Semantic Scholar IDs. Reading
+  an older work backfills its newly indexed IDs. Never opens or
   modifies legacy v0.18.x `cache.sqlite`.

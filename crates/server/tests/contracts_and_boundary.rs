@@ -170,6 +170,7 @@ fn ts_interfaces_match_rust_camel_case_keys_m2() {
     );
 
     let mut page = PageResult::default();
+    page.original_url = Some("https://original.example".into());
     page.published_date = Some("2026".into());
     page.author = Some("a".into());
     page.sitename = Some("s".into());
@@ -217,6 +218,7 @@ fn ts_interfaces_match_rust_camel_case_keys_m2() {
     );
 
     let mut ds = DocSlice::default();
+    ds.final_url = Some("https://final.example/doc.pdf".into());
     ds.title = Some("t".into());
     ds.pages = Some(1);
     assert_eq!(extract_ts_interface_keys(&src, "DocSlice"), rust_keys(&ds));

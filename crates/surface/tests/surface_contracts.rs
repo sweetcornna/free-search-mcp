@@ -489,6 +489,7 @@ fn ts_interfaces_match_rust_camel_case_keys_bijection() {
     askr.notes = vec!["n".into()];
 
     let mut page = PageResult::new("https://e.org", "T", "body", FetchMethod::Http);
+    page.original_url = Some("https://original.example".into());
     page.published_date = Some("2026-01-01".into());
     page.author = Some("A".into());
     page.sitename = Some("S".into());
@@ -536,6 +537,7 @@ fn ts_interfaces_match_rust_camel_case_keys_bijection() {
     dl.height = Some(20);
 
     let mut doc = DocSlice::new("a.pdf", "pdf", "hello");
+    doc.final_url = Some("https://final.example/doc.pdf".into());
     doc.title = Some("T".into());
     doc.pages = Some(3);
 

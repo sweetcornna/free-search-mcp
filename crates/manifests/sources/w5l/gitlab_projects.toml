@@ -1,7 +1,7 @@
 id = "gitlab_projects"
 name = "GitLab Public Projects API v4"
 summary = "Keyless search and metadata lookup for public GitLab.com projects and releases via REST API v4."
-aliases = ["gitlab", "gitlab repos", "gitlab api"]
+aliases = ["gitlab", "gitlab repos", "gitlab api", "GitLab 开源项目", "GitLab open source repositories"]
 home_url = "https://gitlab.com"
 tier = 1
 scopes = ["code"]

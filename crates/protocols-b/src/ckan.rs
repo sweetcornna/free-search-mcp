@@ -1,9 +1,9 @@
 //! CKAN Action API v3 protocol adapter (`ckan`, A1 §E #10).
 
 use crate::util::{
-    check_allowed_dialect_keys, clean_snippet, dialect_str, encode_segment, multilingual_text,
-    norm_date, opt_int_range, opt_limit, opt_str, params_map, parse_base_url, parse_json_body,
-    req_str, send_request, unknown_op,
+    MAX_CATALOG_OFFSET, check_allowed_dialect_keys, clean_snippet, dialect_str, encode_segment,
+    multilingual_text, next_catalog_offset, norm_date, opt_int_range, opt_limit, opt_str,
+    params_map, parse_base_url, parse_json_body, req_str, send_request, unknown_op,
 };
 use fsm_core::{
     FsmError, HttpRequest, NetClient, OpDecl, Param, ParamType, ProtocolAdapter, ProtocolOutput,
@@ -30,7 +30,8 @@ static OPS: LazyLock<Vec<OpDecl>> = LazyLock::new(|| {
                 .with_range(1.0, 50.0),
         )
         .with_param(
-            Param::new("offset", ParamType::Int, "Start offset (min 0)").with_range(0.0, 10_000.0),
+            Param::new("offset", ParamType::Int, "Start offset (min 0)")
+                .with_range(0.0, MAX_CATALOG_OFFSET as f64),
         )
         .with_param(Param::new(
             "fq",
@@ -212,7 +213,7 @@ impl ProtocolAdapter for CkanAdapter {
             "search" => {
                 let query = req_str(map, "query")?;
                 let limit = opt_limit(map, 10, 1, 50)?;
-                let offset = opt_int_range(map, "offset", 0, 10_000)?;
+                let offset = opt_int_range(map, "offset", 0, MAX_CATALOG_OFFSET)?;
                 let fq = opt_str(map, "fq")?;
                 let sort = opt_str(map, "sort")?;
 
@@ -252,14 +253,9 @@ impl ProtocolAdapter for CkanAdapter {
                     .collect();
 
                 let count = result.get("count").and_then(Value::as_u64).unwrap_or(0);
-                let start_pos = offset.unwrap_or(0) as u64;
-                let next_pos = start_pos.saturating_add(items.len() as u64);
-
                 let mut out = ProtocolOutput::new(KIND, base_url, op);
+                out.next_cursor = next_catalog_offset(offset, items.len(), count);
                 out.items = items;
-                if !out.items.is_empty() && next_pos < count {
-                    out.next_cursor = Some(next_pos.to_string());
-                }
                 Ok(out)
             }
             "package" => {

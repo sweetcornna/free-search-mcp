@@ -13,7 +13,7 @@
 
 use crate::engine::ExecFailure;
 use fsm_core::{
-    AskResponse, BinaryHandle, CallCx, CatalogHit, CitationGraph, DocSlice, FsmError,
+    AskResponse, BinaryHandle, CacheHit, CallCx, CatalogHit, CitationGraph, DocSlice, FsmError,
     FulltextResult, InlineImageMeta, PageResult, RenderKind, ResearchBrief, ScholarlyWork,
     SearchResponse, WorkResult,
 };
@@ -61,14 +61,14 @@ impl ExecValue {
     }
 
     /// The renderer's input for [`ExecValue::Tagged`]: `(kind, json)`. A lone
-    /// work or catalog hit (there is no single-item kind) becomes a one-element
-    /// `WorkList` / `CatalogList` array.
+    /// work, catalog hit or cache hit becomes a one-element array.
     pub fn render_input(&self) -> Option<(RenderKind, Value)> {
         match self {
             Self::Tagged { kind, value } => match (kind, value) {
-                (RenderKind::WorkList | RenderKind::CatalogList, Value::Object(_)) => {
-                    Some((*kind, Value::Array(vec![value.clone()])))
-                }
+                (
+                    RenderKind::WorkList | RenderKind::CatalogList | RenderKind::CacheList,
+                    Value::Object(_),
+                ) => Some((*kind, Value::Array(vec![value.clone()]))),
                 _ => Some((*kind, value.clone())),
             },
             Self::Image { meta, .. } => Some((RenderKind::InlineImage, meta.clone())),
@@ -118,8 +118,7 @@ pub(crate) async fn classify(raw: RawValue, cx: &CallCx) -> Result<ExecValue, Ex
 
 /// Guardrails 2 and 3 for a value claiming `kind`: it (or every element of a
 /// non-empty array, for list kinds) must round-trip losslessly through the
-/// `fsm-core` type of that kind. `WorkList` and `CatalogList` also accept a
-/// single object.
+/// `fsm-core` type of that kind. Work, catalog and cache lists accept a single object.
 pub fn validate_tagged(kind: RenderKind, value: &Value) -> bool {
     match kind {
         RenderKind::PageResult => lossless::<PageResult>(value),
@@ -132,6 +131,7 @@ pub fn validate_tagged(kind: RenderKind, value: &Value) -> bool {
         RenderKind::ResearchBrief => lossless::<ResearchBrief>(value),
         RenderKind::CitationGraph => lossless::<CitationGraph>(value),
         RenderKind::CatalogList => list::<CatalogHit>(value, true),
+        RenderKind::CacheList => list::<CacheHit>(value, true),
         RenderKind::InlineImage => lossless::<InlineImageMeta>(value),
         RenderKind::AskResponse => lossless::<AskResponse>(value),
         _ => false,

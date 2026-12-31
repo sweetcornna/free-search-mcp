@@ -1,0 +1,33 @@
+{
+  "version": 1,
+  "source": "pub_dev",
+  "op": "package",
+  "recordedAt": "2026-12-31T09:26:25Z",
+  "exchanges": [
+    {
+      "request": {
+        "method": "GET",
+        "url": "https://pub.dev/api/packages/http_parser",
+        "headersSubset": {
+          "accept": "application/json"
+        },
+        "bodySha256": null
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "cache-control",
+            "public, max-age=120"
+          ],
+          [
+            "content-type",
+            "application/json; charset=\"utf-8\""
+          ]
+        ],
+        "bodyText": "{\"name\":\"http_parser\",\"latest\":{\"version\":\"4.1.3\",\"pubspec\":{\"name\":\"http_parser\",\"version\":\"4.1.3\",\"repository\":\"https://github.com/dart-lang/http/tree/master/pkgs/http_parser\",\"description\":\"A platform-independent package for parsing and serializing HTTP formats.\",\"environment\":{\"sdk\":\"^3.4.0\"},\"dependencies\":{\"collection\":\"^1.19.0\",\"typed_data\":\"^1.3.0\",\"source_span\":\"^1.8.0\",\"string_scanner\":\"^1.1.0\"},\"dev_dependencies\":{\"test\":\"^1.16.6\",\"dart_flutter_team_lints\":\"^3.0.0\"}},\"archive_url\":\"https://pub.dev/api/archives/http_parser-4.1.3.tar.gz\",\"archive_sha256\":\"4cd9cbf928bc9317e66a752acb5a2bc04b35a69d3297526d6e754eca29b672be\",\"published\":\"2026-12-10T21:59:17.476618Z\"}}",
+        "bodyB64": null
+      }
+    }
+  ]
+}

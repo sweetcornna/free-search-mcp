@@ -64,7 +64,12 @@ impl GitHubEngine {
                 1,
             )),
         );
-        decl.aliases = vec!["gh".to_owned(), "github repos".to_owned()];
+        decl.aliases = vec![
+            "gh".to_owned(),
+            "github repos".to_owned(),
+            "GitHub 开源项目".to_owned(),
+            "GitHub open source repositories".to_owned(),
+        ];
         decl.home_url = Some("https://github.com".to_owned());
         decl.auth = AuthMode::OptionalKey {
             env: GITHUB_TOKEN_ENV.to_owned(),

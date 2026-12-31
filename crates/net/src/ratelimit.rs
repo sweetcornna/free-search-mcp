@@ -9,6 +9,7 @@ use std::collections::{HashMap, VecDeque};
 use std::num::NonZeroU32;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
+use tokio::sync::Notify;
 
 /// Longest `Retry-After` honoured (a server asking for a day still gets one hour).
 pub const MAX_RETRY_AFTER: Duration = Duration::from_secs(3600);
@@ -23,16 +24,14 @@ struct GcraState {
     interval: Duration,
     /// Full-bucket window: `interval * burst`.
     limit: Duration,
-    /// Arrival-ordered active reservations `(id, ready_at)`.
-    waiters: VecDeque<(u64, Duration)>,
-    next_id: u64,
+    /// Each waiter is signalled once, when it reaches the head of the queue.
+    waiters: VecDeque<(Arc<Notify>, Duration)>,
 }
 
 /// One GCRA bucket (`governor::Quota` parameters + exact atomic TAT reservation
 /// with cancellation rollback).
 pub struct Bucket {
     state: Option<Mutex<GcraState>>,
-    notify: tokio::sync::Notify,
 }
 
 impl std::fmt::Debug for Bucket {
@@ -50,28 +49,43 @@ impl std::fmt::Debug for Bucket {
 }
 
 struct ReservationGuard<'a> {
-    bucket: &'a Bucket,
-    id: u64,
-    armed: bool,
+    state: &'a Mutex<GcraState>,
+    turn: Arc<Notify>,
+    interval: Duration,
+    committed: bool,
 }
 
 impl Drop for ReservationGuard<'_> {
     fn drop(&mut self) {
-        if !self.armed {
-            return;
-        }
-        if let Some(m) = &self.bucket.state {
-            let mut st = m.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-            if let Some(pos) = st.waiters.iter().position(|(wid, _)| *wid == self.id) {
-                let interval = st.interval;
-                st.waiters.remove(pos);
-                for (_, ready_at) in st.waiters.iter_mut().skip(pos) {
-                    *ready_at = ready_at.saturating_sub(interval);
-                }
-                st.tat = st.tat.saturating_sub(interval);
+        let mut st = self
+            .state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if self.committed {
+            st.waiters.pop_front();
+        } else {
+            let Some(pos) = st
+                .waiters
+                .iter()
+                .position(|(turn, _)| Arc::ptr_eq(turn, &self.turn))
+            else {
+                return;
+            };
+            st.waiters.remove(pos);
+            // A shared bucket may have tightened since this slot was reserved.
+            // Refund exactly the interval charged at reservation time.
+            for (_, ready_at) in st.waiters.iter_mut().skip(pos) {
+                *ready_at = ready_at.saturating_sub(self.interval);
             }
+            st.tat = st.tat.saturating_sub(self.interval);
+            if pos != 0 {
+                return;
+            }
+        }
+        if let Some((next, _)) = st.waiters.front() {
+            let next = Arc::clone(next);
             drop(st);
-            self.bucket.notify.notify_waiters();
+            next.notify_one();
         }
     }
 }
@@ -98,13 +112,9 @@ impl Bucket {
                 interval,
                 limit: interval.saturating_mul(burst_n),
                 waiters: VecDeque::new(),
-                next_id: 0,
             })
         });
-        Self {
-            state,
-            notify: tokio::sync::Notify::new(),
-        }
+        Self { state }
     }
 
     /// Python `TokenBucket(rate_per_minute, burst)`: capacity defaults to a
@@ -169,73 +179,61 @@ impl Bucket {
     /// immediately (consuming nothing) when the exact wait would be longer;
     /// `Err` carries the exact remaining wait.
     pub async fn acquire(&self, max_wait: Option<Duration>) -> Result<(), Duration> {
+        self.acquire_with_penalty(max_wait, || None).await
+    }
+
+    async fn acquire_with_penalty(
+        &self,
+        max_wait: Option<Duration>,
+        penalty: impl FnOnce() -> Option<Duration>,
+    ) -> Result<(), Duration> {
         let Some(m) = &self.state else {
             return Ok(());
         };
-        let id = {
+        let mut guard = {
             let mut st = m.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             let now = st.origin.elapsed();
             let base = st.tat.max(now);
             let next_tat = base.saturating_add(st.interval);
             let ready_at = next_tat.saturating_sub(st.limit);
             let wait = ready_at.saturating_sub(now);
-            if max_wait.is_some_and(|lim| wait > lim) {
+            if max_wait.is_some_and(|lim| wait > lim || (lim.is_zero() && !st.waiters.is_empty())) {
                 return Err(wait);
             }
             st.tat = next_tat;
             if wait.is_zero() && st.waiters.is_empty() {
                 return Ok(());
             }
-            let id = st.next_id;
-            st.next_id = st.next_id.wrapping_add(1);
-            st.waiters.push_back((id, ready_at));
-            id
+            let turn = Arc::new(Notify::new());
+            if st.waiters.is_empty() {
+                turn.notify_one();
+            }
+            st.waiters.push_back((Arc::clone(&turn), ready_at));
+            ReservationGuard {
+                state: m,
+                turn,
+                interval: st.interval,
+                committed: false,
+            }
         };
 
-        let mut guard = ReservationGuard {
-            bucket: self,
-            id,
-            armed: true,
+        // Only the front reservation runs a timer. Earlier cancellations move
+        // our deadline forward before we receive the turn.
+        guard.turn.notified().await;
+        let delay = {
+            let st = m.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            st.waiters[0].1.saturating_sub(st.origin.elapsed())
         };
-        loop {
-            let notified = self.notify.notified();
-            tokio::pin!(notified);
-            notified.as_mut().enable();
-            let sleep_for = {
-                let mut st = m.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-                let now = st.origin.elapsed();
-                match st.waiters.iter().position(|(wid, _)| *wid == id) {
-                    Some(0) => {
-                        let ready_at = st.waiters[0].1;
-                        if now >= ready_at {
-                            st.waiters.pop_front();
-                            guard.armed = false;
-                            drop(st);
-                            self.notify.notify_waiters();
-                            return Ok(());
-                        }
-                        Some(ready_at - now)
-                    }
-                    Some(pos) => {
-                        let ready_at = st.waiters[pos].1;
-                        Some(ready_at.saturating_sub(now))
-                    }
-                    None => {
-                        guard.armed = false;
-                        return Ok(());
-                    }
-                }
-            };
-            match sleep_for {
-                Some(d) if !d.is_zero() => {
-                    tokio::select! {
-                        () = tokio::time::sleep(d) => {}
-                        () = notified => {}
-                    }
-                }
-                _ => notified.await,
-            }
+        if !delay.is_zero() {
+            tokio::time::sleep(delay).await;
         }
+        // A response from another request may have set Retry-After while
+        // this one waited. Dropping an uncommitted guard refunds the slot.
+        if let Some(left) = penalty() {
+            return Err(left);
+        }
+        guard.committed = true;
+        Ok(())
     }
 }
 
@@ -314,15 +312,18 @@ impl RateLimits {
         Some(b)
     }
 
-    /// Wait for a token of `key` (see [`Bucket::acquire`]).
+    /// Check Retry-After and wait for a token of `key` (see [`Bucket::acquire`]).
     pub async fn acquire(
         &self,
         key: &str,
         default_rps: Option<f64>,
         max_wait: Option<Duration>,
     ) -> Result<(), Duration> {
+        if let Some(left) = self.penalty(key) {
+            return Err(left);
+        }
         match self.bucket(key, default_rps) {
-            Some(b) => b.acquire(max_wait).await,
+            Some(b) => b.acquire_with_penalty(max_wait, || self.penalty(key)).await,
             None => Ok(()),
         }
     }

@@ -1,0 +1,29 @@
+{
+  "version": 1,
+  "source": "hf_spaces",
+  "op": "search",
+  "recordedAt": "2026-12-31T09:26:24Z",
+  "exchanges": [
+    {
+      "request": {
+        "method": "GET",
+        "url": "https://huggingface.co/api/spaces?expand=sdk&expand=likes&expand=lastModified&expand=cardData&limit=3&search=whisper&sort=likes",
+        "headersSubset": {
+          "accept": "application/json"
+        },
+        "bodySha256": null
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "content-type",
+            "application/json; charset=utf-8"
+          ]
+        ],
+        "bodyText": "[{\"_id\":\"632b47e7ffe3618eff2d41a8\",\"id\":\"openai/whisper\",\"cardData\":{\"title\":\"Whisper\",\"emoji\":\"📉\",\"colorFrom\":\"pink\",\"colorTo\":\"yellow\",\"sdk\":\"gradio\",\"sdk_version\":\"5.46.0\",\"app_file\":\"app.py\",\"pinned\":false},\"lastModified\":\"2025-09-18T16:37:22.000Z\",\"likes\":2932,\"sdk\":\"gradio\"},{\"_id\":\"642d6283bcef6743c9560df1\",\"id\":\"sanchit-gandhi/whisper-jax\",\"cardData\":{\"title\":\"Whisper JAX\",\"emoji\":\"⚡️\",\"colorFrom\":\"yellow\",\"colorTo\":\"indigo\",\"sdk\":\"docker\",\"pinned\":false},\"lastModified\":\"2024-09-16T13:51:17.000Z\",\"likes\":2863,\"sdk\":\"docker\"},{\"_id\":\"646badcedb697c798a456bd3\",\"id\":\"Xenova/whisper-web\",\"cardData\":{\"title\":\"Whisper Web\",\"emoji\":\"🎤\",\"colorFrom\":\"indigo\",\"colorTo\":\"indigo\",\"sdk\":\"static\",\"pinned\":true,\"models\":[\"Xenova/whisper-tiny.en\",\"Xenova/whisper-tiny\",\"Xenova/whisper-small.en\",\"Xenova/whisper-small\",\"Xenova/whisper-base\",\"Xenova/whisper-base.en\",\"Xenova/whisper-medium.en\",\"Xenova/whisper-medium\",\"distil-whisper/distil-medium.en\",\"distil-whisper/distil-large-v2\"]},\"lastModified\":\"2024-01-29T09:58:48.000Z\",\"likes\":1316,\"sdk\":\"static\"}]",
+        "bodyB64": null
+      }
+    }
+  ]
+}

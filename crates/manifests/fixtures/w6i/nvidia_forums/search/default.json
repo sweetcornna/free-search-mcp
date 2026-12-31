@@ -1,0 +1,33 @@
+{
+  "version": 1,
+  "source": "nvidia_forums",
+  "op": "search",
+  "recordedAt": "2026-12-31T09:21:46Z",
+  "exchanges": [
+    {
+      "request": {
+        "method": "GET",
+        "url": "https://forums.developer.nvidia.com/search.json?q=cuda+streams",
+        "headersSubset": {
+          "accept": "application/json"
+        },
+        "bodySha256": null
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "content-type",
+            "application/json; charset=utf-8"
+          ],
+          [
+            "cache-control",
+            "no-cache, no-store"
+          ]
+        ],
+        "bodyText": "{\"posts\":[{\"id\":911220,\"created_at\":\"2022-01-08T22:04:34.074Z\",\"like_count\":0,\"blurb\":\"Consider the following usage pattern: Create CUDA stream, create VPI stream wrapping that CUDA stream Allocate CUDA memory (e.g. via OpenCV’s cv::cuda::GpuMat ) , create VPI image wrapping that memory Use newly wrapped VPI image as an output location for some VPI function (that is, fill the data ...\",\"post_number\":1,\"topic_id\":199985},{\"id\":628202,\"created_at\":\"2020-09-26T06:56:31.176Z\",\"like_count\":0,\"blurb\":\"...cs.nvidia.com/cuda/cuda-toolkit-release-notes/index.html#cuda-general-new-features CUDA 11.1 release notes mention Multi-threaded launch to different CUDA streams is supported. Does anybody know what that is about ? I don’t think I ever had issues launching kernels on different CUDA streams from different threa...\",\"post_number\":1,\"topic_id\":155606}],\"topics\":[{\"id\":199985,\"title\":\"Does vpiStreamSync on wrapped CUDA stream synchronize underlyng CUDA stream?\",\"slug\":\"does-vpistreamsync-on-wrapped-cuda-stream-synchronize-underlyng-cuda-stream\",\"posts_count\":4,\"created_at\":\"2022-01-08T22:04:34.010Z\",\"last_posted_at\":\"2022-01-20T06:04:15.130Z\"},{\"id\":155606,\"title\":\"Multi-threaded launch to different CUDA streams with CUDA 11.1\",\"slug\":\"multi-threaded-launch-to-different-cuda-streams-with-cuda-11-1\",\"posts_count\":1,\"created_at\":\"2020-09-26T06:56:31.110Z\",\"last_posted_at\":\"2020-09-26T06:56:31.176Z\"}],\"grouped_search_result\":{\"more_full_page_results\":true,\"term\":\"cuda streams\"}}",
+        "bodyB64": null
+      }
+    }
+  ]
+}

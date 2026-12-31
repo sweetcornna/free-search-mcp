@@ -1,0 +1,37 @@
+{
+  "version": 1,
+  "source": "berkeley_news_wp",
+  "op": "search",
+  "recordedAt": "2026-12-31T09:23:22Z",
+  "exchanges": [
+    {
+      "request": {
+        "method": "GET",
+        "url": "https://news.berkeley.edu/wp-json/wp/v2/search?search=physics&per_page=2",
+        "headersSubset": {
+          "accept": "application/json"
+        },
+        "bodySha256": null
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "content-type",
+            "application/json; charset=UTF-8"
+          ],
+          [
+            "x-wp-totalpages",
+            "820"
+          ],
+          [
+            "cache-control",
+            "max-age=600, stale-if-error=86400"
+          ]
+        ],
+        "bodyText": "[{\"id\":142675,\"title\":\"How Berkeley researchers decoded the loopy physics of hula hooping\\n\",\"url\":\"https://news.berkeley.edu/2026/10/27/how-berkeley-researchers-decoded-the-loopy-physics-of-hula-hooping/\",\"type\":\"post\",\"subtype\":\"post\"},{\"id\":142325,\"title\":\"Berkeley helped make IceCube a success — and earn its leader the 2026 Nobel Prize in Physics\\n\",\"url\":\"https://news.berkeley.edu/2026/10/08/berkeley-helped-make-icecube-a-success-and-earn-its-leader-the-2026-nobel-prize-in-physics/\",\"type\":\"post\",\"subtype\":\"post\"}]",
+        "bodyB64": null
+      }
+    }
+  ]
+}

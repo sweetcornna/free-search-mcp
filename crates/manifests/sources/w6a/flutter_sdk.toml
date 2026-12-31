@@ -1,0 +1,49 @@
+id = "flutter_sdk"
+name = "Flutter SDK Releases"
+summary = "Official Flutter SDK archive with current stable and beta versions, bundled Dart SDK, release dates and tagged releases."
+aliases = ["flutter sdk", "flutter releases", "flutter.dev", "Flutter 版本"]
+home_url = "https://docs.flutter.dev/install/archive"
+tier = 1
+scopes = ["code"]
+caps = ["search", "lookup"]
+transport = "plain"
+pool_role = "direct_claimant"
+limits = { rps = 2.0, burst = 4, concurrency = 2, timeout_ms = 6000, cache_ttl_s = 3600, host_bucket = "storage.googleapis.com" }
+
+[claims]
+patterns = [
+  '(?i)^(?:what(?: is|[’\x27]s) (?:the )?)?(?:flutter(?: sdk)? (?:latest |current |stable |beta )*(?:version|release)|(?:latest|current|stable|beta) (?:stable |beta )?(?:(?:version|release) of )?flutter(?: sdk)?(?: version| release)?)[?.]?$',
+  '(?i)^(?:请问\s*)?flutter\s*(?:sdk)?\s*的?(?:最新|当前)?(?:稳定|测试)?版本?(?:是多少|是什么)?[？?。]?$',
+]
+
+[op.search]
+summary = "Find a Flutter SDK version or the latest release on a channel. Dates refer to the official Linux release index."
+method = "GET"
+url = "https://storage.googleapis.com/flutter_infra_release/releases/releases_linux.json"
+headers = { Accept = "application/json" }
+response = "json"
+returns = "records"
+probe = { params = { query = "Flutter SDK latest version" }, min_results = 1, fixture = "fixtures/w6a/flutter_sdk/search/default.json" }
+examples = ['source.call("flutter_sdk.search", { channel: "stable" })']
+
+[op.search.params]
+query = { type = "string", in = "none", doc = "Flutter version question or an exact SDK version, e.g. 3.35.0" }
+channel = { type = "string", in = "none", enum = ["stable", "beta"], doc = "Defaults to stable unless the question specifies beta" }
+
+[op.search.map]
+items = '''($p.query // "" | collapse_ws | ascii_downcase) as $q
+| ($p.channel // (if ($q | test("beta|测试")) then "beta" else "stable" end)) as $channel
+| .current_release[$channel] as $current
+| .releases[] | select(.channel == $channel and .version)
+| select(if ($q | test("^[0-9]")) then .version == $q else .hash == $current end)
+| {
+  version, channel, revision: .hash,
+  published: (.release_date | parse_date), dartSdk: .dart_sdk_version,
+  url: ("https://github.com/flutter/flutter/releases/tag/" + .version)
+}'''
+hit = '''{
+  title: ("Flutter " + .version), url,
+  snippet: ("Flutter " + .version + " (" + .channel + "), released " + .published +
+    (if .dartSdk then " · Dart SDK " + .dartSdk else "" end)),
+  date: .published, dateSource: "api"
+}'''

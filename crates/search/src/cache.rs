@@ -1,13 +1,20 @@
-//! Search-cache key (`v5`) and TTLs (`SPEC.md` §5; ports of `_key` and
+//! Search-cache key (`v6`) and TTLs (`SPEC.md` §5; ports of `_key` and
 //! `_read_ttl`).
 
 use fsm_core::scopes;
-use fsm_core::{Config, Freshness, SourceDecl, TransportProfile};
+use fsm_core::{
+    Config, Freshness, FsmError, SearchResponse, SourceDecl, StoreApi, TransportProfile,
+};
+use jiff::civil::Date;
 use serde_json::json;
 use sha2::{Digest, Sha256};
+use std::collections::{BTreeSet, HashMap};
+use std::sync::{Arc, Mutex};
+use tokio::sync::Mutex as AsyncMutex;
 
-/// Version 5 invalidates search responses scored with repeat votes from the same source.
-pub const KEY_VERSION: u32 = 5;
+/// Version 6 separates explicit searches from automatically hedged searches
+/// and keeps caller-specific source warnings out of shared responses.
+pub const KEY_VERSION: u32 = 6;
 /// Default TTL of a web search.
 pub const WEB_TTL_S: u64 = 6 * 3600;
 /// Academic searches (scholarly indexes move slowly).
@@ -16,6 +23,199 @@ pub const ACADEMIC_TTL_S: u64 = 12 * 3600;
 pub const DEGRADED_TTL_S: u64 = 3600;
 /// News, software and security records move within hours.
 pub const NEWS_TTL_S: u64 = 6 * 3600;
+
+/// Serialize writes for overlapping refreshes of the same cache entry, while
+/// allowing independent keys to complete in parallel.
+#[derive(Clone, Default)]
+pub struct CacheWrites {
+    active: Arc<Mutex<ActiveWrites>>,
+}
+
+#[derive(Default)]
+struct ActiveWrites {
+    next_generation: u64,
+    pending: BTreeSet<u64>,
+    rows: HashMap<Arc<str>, CacheRow>,
+}
+
+#[derive(Default)]
+struct CacheRow {
+    users: usize,
+    newest: u64,
+    written: Arc<AsyncMutex<u64>>,
+}
+
+impl CacheRow {
+    fn needed(&self, oldest_pending: Option<u64>) -> bool {
+        self.users > 0 || oldest_pending.is_some_and(|oldest| oldest < self.newest)
+    }
+}
+
+/// One request, including any later updates to its result.
+pub struct RowWriter {
+    owner: CacheWrites,
+    key: Arc<str>,
+    generation: u64,
+    written: Arc<AsyncMutex<u64>>,
+}
+
+/// A lookup whose canonical cache key is only known after resolving aliases.
+pub struct PendingWrite {
+    owner: CacheWrites,
+    generation: u64,
+}
+
+impl ActiveWrites {
+    fn bind(&mut self, owner: CacheWrites, generation: u64, key: &str) -> RowWriter {
+        let key: Arc<str> = key.into();
+        let row = self.rows.entry(Arc::clone(&key)).or_default();
+        row.users += 1;
+        row.newest = row.newest.max(generation);
+        RowWriter {
+            owner,
+            key,
+            generation,
+            written: Arc::clone(&row.written),
+        }
+    }
+}
+
+impl CacheWrites {
+    /// Claim before the first asynchronous lookup. Dropping the last writer
+    /// releases the key, even if the request was cancelled or only read a hit.
+    pub fn claim_row(&self, key: &str) -> RowWriter {
+        let mut active = self.active.lock().expect("cache writes mutex");
+        active.next_generation += 1;
+        let generation = active.next_generation;
+        active.bind(self.clone(), generation, key)
+    }
+
+    /// Reserve the original request order while a canonical key is unknown.
+    pub fn claim_pending(&self) -> PendingWrite {
+        let mut active = self.active.lock().expect("cache writes mutex");
+        active.next_generation += 1;
+        let generation = active.next_generation;
+        active.pending.insert(generation);
+        PendingWrite {
+            owner: self.clone(),
+            generation,
+        }
+    }
+}
+
+impl PendingWrite {
+    fn bind(&self, key: &str) -> RowWriter {
+        self.owner.active.lock().expect("cache writes mutex").bind(
+            self.owner.clone(),
+            self.generation,
+            key,
+        )
+    }
+
+    /// Resolve the row after the lookup, retaining the original request order.
+    pub async fn write(
+        &self,
+        key: &str,
+        write: impl Future<Output = Result<(), FsmError>>,
+    ) -> Result<(), FsmError> {
+        self.bind(key).write(write).await
+    }
+
+    /// A redirect changes both the requested URL and its target in one
+    /// transaction. Acquire both rows in a stable order, including for B -> A.
+    pub async fn write_pair(
+        &self,
+        requested: &str,
+        target: &str,
+        write: impl Future<Output = Result<(), FsmError>>,
+    ) -> Result<(), FsmError> {
+        if requested == target {
+            return self.write(target, write).await;
+        }
+        let first = self.bind(requested.min(target));
+        let second = self.bind(requested.max(target));
+        let mut left = first.written.lock().await;
+        let mut right = second.written.lock().await;
+        write_current(self.generation, [&mut *left, &mut *right], write).await
+    }
+}
+
+impl Drop for PendingWrite {
+    fn drop(&mut self) {
+        let mut active = self.owner.active.lock().expect("cache writes mutex");
+        let oldest = active.pending.first() == Some(&self.generation);
+        active.pending.remove(&self.generation);
+        if oldest {
+            let next = active.pending.first().copied();
+            active.rows.retain(|_, row| row.needed(next));
+        }
+    }
+}
+
+impl Drop for RowWriter {
+    fn drop(&mut self) {
+        let mut active = self.owner.active.lock().expect("cache writes mutex");
+        let oldest = active.pending.first().copied();
+        let row = active.rows.get_mut(&self.key).expect("claimed cache row");
+        row.users -= 1;
+        if !row.needed(oldest) {
+            active.rows.remove(&self.key);
+        }
+    }
+}
+
+async fn write_current<const N: usize>(
+    generation: u64,
+    mut rows: [&mut u64; N],
+    write: impl Future<Output = Result<(), FsmError>>,
+) -> Result<(), FsmError> {
+    if rows.iter().any(|row| **row > generation) {
+        return Ok(());
+    }
+    // A cancelled future may have already queued its write in SQLite.
+    // Keep its generation unless the store explicitly reports failure.
+    let previous = rows
+        .each_mut()
+        .map(|row| std::mem::replace(*row, generation));
+    let result = write.await;
+    if result.is_err() {
+        for (row, old) in rows.into_iter().zip(previous) {
+            *row = old;
+        }
+    }
+    result
+}
+
+impl RowWriter {
+    /// An older response cannot replace a newer refresh. Hold the per-key
+    /// lock across both the generation check and the actual store operation.
+    pub async fn write(
+        &self,
+        write: impl Future<Output = Result<(), FsmError>>,
+    ) -> Result<(), FsmError> {
+        let mut written = self.written.lock().await;
+        write_current(self.generation, [&mut *written], write).await
+    }
+
+    /// The exact key for which this write was claimed.
+    pub fn key(&self) -> &str {
+        &self.key
+    }
+
+    pub(crate) async fn superseded(&self) -> bool {
+        *self.written.lock().await > self.generation
+    }
+
+    pub(crate) async fn put(
+        &self,
+        store: &dyn StoreApi,
+        resp: &SearchResponse,
+        ttl: u64,
+    ) -> Result<(), FsmError> {
+        self.write(store.search_cache_put(self.key(), resp, ttl))
+            .await
+    }
+}
 
 /// Wire spelling of a freshness value.
 pub fn freshness_str(f: Freshness) -> &'static str {
@@ -41,9 +241,13 @@ pub struct KeyParts<'a> {
     pub limit: u32,
 }
 
-/// `v5 = sha256(query, scope, sorted unique sources, freshness, sorted domains,
-/// lang, limit, region, safesearch, accept_language)` over canonical JSON.
+/// Hash the effective source set, query and result-affecting settings. Instance
+/// settings participate only when the request names that provider.
 pub fn cache_key(p: &KeyParts<'_>, cfg: &Config) -> String {
+    cache_key_on(p, cfg, jiff::ZonedDateTime::now().date())
+}
+
+pub(crate) fn cache_key_on(p: &KeyParts<'_>, cfg: &Config, today: Date) -> String {
     let mut sources: Vec<&str> = p.sources.iter().map(String::as_str).collect();
     sources.sort_unstable();
     sources.dedup();
@@ -55,7 +259,7 @@ pub fn cache_key(p: &KeyParts<'_>, cfg: &Config) -> String {
         .collect();
     domains.sort_unstable();
     domains.dedup();
-    let v = json!({
+    let mut v = json!({
         "v": KEY_VERSION,
         "q": p.query,
         "scope": p.scope,
@@ -67,7 +271,21 @@ pub fn cache_key(p: &KeyParts<'_>, cfg: &Config) -> String {
         "region": cfg.region,
         "safesearch": cfg.safesearch.as_str(),
         "accept_language": cfg.accept_language,
+        "coherence_guard": cfg.coherence_guard_enabled,
+        "per_engine": cfg.max_results_per_engine,
     });
+    if p.freshness.is_some() {
+        // Freshness predicates use local calendar days, including at midnight.
+        v["today"] = json!(today.to_string());
+    }
+    for (id, endpoint) in [
+        ("searxng", &cfg.searxng_base_url),
+        ("degoog", &cfg.degoog_base_url),
+    ] {
+        if sources.contains(&id) {
+            v[id] = json!(endpoint);
+        }
+    }
     let canon = fsm_core::fixture::canonical_json(&v);
     hex::encode(Sha256::digest(canon.as_bytes()))
 }

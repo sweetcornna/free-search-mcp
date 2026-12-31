@@ -17,7 +17,7 @@
 
 use crate::fuzzy::{author_key_pairs, fold_title};
 use crate::ids::{is_preprint_doi, normalize_work_ids};
-use crate::parse::{canonical_url, clean_abstract, clean_text};
+use crate::parse::{canonical_url, clean_abstract, clean_text, fill_url};
 use fsm_core::{AuthorRef, OaLocation, ScholarlyWork, WorkIds, WorkVersion};
 use std::collections::{HashMap, HashSet};
 
@@ -119,13 +119,7 @@ fn prepare_inner(mut w: ScholarlyWork, source: Option<&str>, clean_markup: bool)
             .and_then(|y| y.parse().ok());
     }
     w.url = canonical_url(&w.url);
-    if w.url.is_empty() {
-        if let Some(d) = &w.ids.doi {
-            w.url = format!("https://doi.org/{d}");
-        } else if let Some(a) = &w.ids.arxiv {
-            w.url = format!("https://arxiv.org/abs/{a}");
-        }
-    }
+    fill_url(&mut w);
     if w.work_type.trim().is_empty() {
         w.work_type = "article".into();
     }
@@ -144,12 +138,8 @@ fn looks_truncated(s: &str) -> bool {
 
 fn oa_tier(m: &Member) -> Option<u8> {
     let oa = m.work.oa.as_ref()?;
-    let status = oa.status.trim();
-    if status.is_empty() {
-        return None;
-    }
-    if status.eq_ignore_ascii_case("closed") {
-        return Some(9);
+    if !crate::is_open(&m.work) {
+        return crate::is_known_closed(&m.work).then_some(9);
     }
     let src = primary_source(&m.work);
     if src == "unpaywall" || oa.structured_format.as_deref() == Some("jats") {
@@ -164,47 +154,28 @@ fn oa_tier(m: &Member) -> Option<u8> {
     })
 }
 
-fn version_key(v: &WorkVersion) -> (String, Option<String>, Option<String>) {
-    (v.kind.clone(), v.doi.clone(), v.arxiv.clone())
+fn version_key(v: &WorkVersion) -> (&str, Option<&str>, Option<&str>) {
+    (&v.kind, v.doi.as_deref(), v.arxiv.as_deref())
 }
 
-/// Merge one cluster (members in input order). Never empty-titled when any
-/// member has a title.
-pub(crate) fn merge_members(members: &[Member]) -> ScholarlyWork {
-    // Field order: search/lookup records by source priority, then enrichment.
-    let mut order: Vec<&Member> = members.iter().collect();
-    order.sort_by_key(|m| (m.enrichment, field_rank(primary_source(&m.work))));
-    let first = |f: &dyn Fn(&ScholarlyWork) -> bool| order.iter().find(|m| f(&m.work));
-
-    let mut out = ScholarlyWork::default();
-    out.title = first(&|w| !w.title.is_empty())
-        .map(|m| m.work.title.clone())
-        .unwrap_or_default();
-    out.venue = first(&|w| w.venue.is_some()).and_then(|m| m.work.venue.clone());
-    let year_member = first(&|w| w.year.is_some());
-    out.year = year_member.and_then(|m| m.work.year);
-    out.published_date = {
-        let matching: Vec<&str> = order
-            .iter()
-            .filter_map(|m| m.work.published_date.as_deref())
-            .filter(|d| {
-                out.year
-                    .is_none_or(|y| d.get(..4).and_then(|p| p.parse::<u16>().ok()) == Some(y))
-            })
-            .collect();
-        // The most precise date that agrees with the chosen year.
-        matching
-            .iter()
-            .enumerate()
-            .max_by_key(|(i, d)| (d.len(), std::cmp::Reverse(*i)))
-            .map(|(_, d)| (*d).to_owned())
-    };
-
-    // Authors from the best-ranked list; ORCID / affiliation filled from others
-    // without colliding co-authors who share a surname.
-    let mut authors: Vec<AuthorRef> = first(&|w| !w.authors.is_empty())
+/// Keep the highest-priority author list, filling ORCID and affiliation
+/// from other sources only for unambiguous matches.
+fn merged_authors(order: &[&Member]) -> Vec<AuthorRef> {
+    let mut authors = order
+        .iter()
+        .find(|m| !m.work.authors.is_empty())
         .map(|m| m.work.authors.clone())
         .unwrap_or_default();
+    if order.len() == 1
+        || !order.iter().any(|m| {
+            m.work
+                .authors
+                .iter()
+                .any(|a| a.orcid.is_some() || a.affiliation.is_some())
+        })
+    {
+        return authors;
+    }
     let count_author_keys = |list: &[AuthorRef]| {
         let mut exact: HashMap<String, usize> = HashMap::new();
         let mut full: HashMap<(String, char), usize> = HashMap::new();
@@ -241,7 +212,7 @@ pub(crate) fn merge_members(members: &[Member]) -> ScholarlyWork {
             slot.1.clone_from(&a.affiliation);
         }
     };
-    for m in &order {
+    for m in order {
         let (d_exact, d_full, d_surname) = count_author_keys(&m.work.authors);
         for a in &m.work.authors {
             if a.orcid.is_none() && a.affiliation.is_none() {
@@ -296,7 +267,42 @@ pub(crate) fn merge_members(members: &[Member]) -> ScholarlyWork {
             }
         }
     }
-    out.authors = authors;
+    authors
+}
+
+/// Merge one cluster (members in input order). Never empty-titled when any
+/// member has a title.
+pub(crate) fn merge_members(members: &[Member]) -> ScholarlyWork {
+    // Field order: search/lookup records by source priority, then enrichment.
+    let mut order: Vec<&Member> = members.iter().collect();
+    order.sort_by_key(|m| (m.enrichment, field_rank(primary_source(&m.work))));
+    let first = |f: &dyn Fn(&ScholarlyWork) -> bool| order.iter().find(|m| f(&m.work));
+
+    let mut out = ScholarlyWork::default();
+    out.title = first(&|w| !w.title.is_empty())
+        .map(|m| m.work.title.clone())
+        .unwrap_or_default();
+    out.venue = first(&|w| w.venue.is_some()).and_then(|m| m.work.venue.clone());
+    let year_member = first(&|w| w.year.is_some());
+    out.year = year_member.and_then(|m| m.work.year);
+    out.published_date = {
+        let matching: Vec<&str> = order
+            .iter()
+            .filter_map(|m| m.work.published_date.as_deref())
+            .filter(|d| {
+                out.year
+                    .is_none_or(|y| d.get(..4).and_then(|p| p.parse::<u16>().ok()) == Some(y))
+            })
+            .collect();
+        // The most precise date that agrees with the chosen year.
+        matching
+            .iter()
+            .enumerate()
+            .max_by_key(|(i, d)| (d.len(), std::cmp::Reverse(*i)))
+            .map(|(_, d)| (*d).to_owned())
+    };
+
+    out.authors = merged_authors(&order);
 
     // Ids: field by field in priority order; a published DOI beats a preprint one.
     let mut ids = WorkIds::default();
@@ -456,14 +462,8 @@ pub(crate) fn merge_members(members: &[Member]) -> ScholarlyWork {
         })
         .unwrap_or_default()
         .to_owned();
-    if out.url.is_empty() {
-        if let Some(d) = &ids.doi {
-            out.url = format!("https://doi.org/{d}");
-        } else if let Some(a) = &ids.arxiv {
-            out.url = format!("https://arxiv.org/abs/{a}");
-        }
-    }
     out.ids = ids;
+    fill_url(&mut out);
 
     for m in &order {
         for s in &m.work.sources {

@@ -43,6 +43,7 @@ pub type RegisterFn = fn(&mut Registry, &SourceDeps) -> Result<(), FsmError>;
 pub struct Registry {
     order: Vec<Arc<dyn Source>>,
     by_id: HashMap<String, Arc<dyn Source>>,
+    by_alias: HashMap<String, Vec<usize>>,
     protocols: Vec<Arc<dyn ProtocolAdapter>>,
     protocol_by_kind: HashMap<String, Arc<dyn ProtocolAdapter>>,
 }
@@ -103,6 +104,16 @@ impl Registry {
                 decl.id
             )));
         }
+        let index = self.order.len();
+        for alias in &decl.aliases {
+            let alias = alias.trim();
+            if !alias.is_empty() {
+                let entries = self.by_alias.entry(alias.to_lowercase()).or_default();
+                if entries.last() != Some(&index) {
+                    entries.push(index);
+                }
+            }
+        }
         self.by_id.insert(decl.id.clone(), Arc::clone(&src));
         self.order.push(src);
         Ok(())
@@ -129,6 +140,43 @@ impl Registry {
         self.by_id.get(id).cloned()
     }
 
+    /// Resolve a caller-supplied name. IDs always win, even if an alias was
+    /// registered first. A shared alias must never silently select one provider.
+    pub fn find_source(&self, name: &str) -> Result<Option<Arc<dyn Source>>, FsmError> {
+        let name = name.trim();
+        if let Some(src) = self.get(name) {
+            return Ok(Some(src));
+        }
+        let key = name.to_lowercase();
+        if key != name
+            && let Some(src) = self.get(&key)
+        {
+            return Ok(Some(src));
+        }
+        match self.by_alias.get(&key).map(Vec::as_slice) {
+            None | Some([]) => Ok(None),
+            Some([index]) => Ok(Some(Arc::clone(&self.order[*index]))),
+            Some(indices) => {
+                let choices = indices
+                    .iter()
+                    .map(|&i| self.order[i].decl().id.as_str())
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                Err(FsmError::invalid(format!(
+                    "ambiguous source alias '{name}'; use a source id: {choices}"
+                )))
+            }
+        }
+    }
+
+    pub fn resolve_source(&self, name: &str) -> Result<Arc<dyn Source>, FsmError> {
+        self.find_source(name)?.ok_or_else(|| {
+            FsmError::invalid(format!(
+                "unknown source '{name}'; find source ids with catalog.search(...)"
+            ))
+        })
+    }
+
     pub fn protocol(&self, kind: &str) -> Option<Arc<dyn ProtocolAdapter>> {
         self.protocol_by_kind.get(kind).cloned()
     }
@@ -138,15 +186,19 @@ impl Registry {
     /// the op must be one of them.
     pub fn resolve_op<'a>(&self, op_id: &'a str) -> Result<(Arc<dyn Source>, &'a str), FsmError> {
         let op_id = op_id.trim();
-        let (id, op) = match op_id.split_once('.') {
-            Some((id, op)) => (id, op),
-            None => (op_id, "search"),
+        // A domain alias (openalex.org) can be used on its own or with an
+        // operation suffix (openalex.org.work). Prefer a declared operation.
+        let (src, op) = match op_id.rsplit_once('.') {
+            Some((name, op)) => match self.resolve_source(name) {
+                Ok(src) if src.decl().op(op).is_some() => return Ok((src, op)),
+                prefix => match self.find_source(op_id)? {
+                    Some(src) => (src, "search"),
+                    None => (prefix?, op),
+                },
+            },
+            None => (self.resolve_source(op_id)?, "search"),
         };
-        let src = self.get(id).ok_or_else(|| {
-            FsmError::invalid(format!(
-                "unknown source '{id}'; find source ids with catalog.search(...)"
-            ))
-        })?;
+        let id = &src.decl().id;
         let ops = &src.decl().ops;
         if !ops.is_empty() && !ops.iter().any(|o| o.name == op) {
             let names: Vec<&str> = ops.iter().map(|o| o.name.as_str()).collect();

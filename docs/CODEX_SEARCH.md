@@ -1,9 +1,9 @@
 # Codex: Installing the `free-search` Plugin & Searching on Your ChatGPT Plan (`codex` Engine)
 
-This page covers two separate Codex integrations in `free-search-mcp` 1.0:
+This page covers two separate Codex integrations in `free-search-mcp` 1.1:
 
 1. **Part 1 — Using the `free-search` plugin inside Codex CLI**: Gives Codex
-   keyless web search, 500+ specialist sources, academic & retraction
+   keyless web search, 600+ cataloged sources, academic & retraction
    verification, local document parsing, and sandboxed JS `exec` via exactly
    **three MCP tools** (`ask`, `search`, and `exec`).
 2. **Part 2 — Searching on your ChatGPT plan (`codex` engine & agent lane)**:
@@ -113,7 +113,7 @@ a 1–3 sentence sourced answer with dates.
   - `search({ query: "rust 1.98 release notes", freshness: "month" })`
   - `search({ query: "attention is all you need", scope: "academic" })`
   - `search({ query: "patents europe", scope: "catalog" })` *(0 network)*
-- **Multi-step reading, scholar, docs & 500+ APIs (`exec`)**:
+- **Multi-step reading, scholar, docs & 600+ sources (`exec`)**:
   ```js
   async () => {
     const [work, integrity] = await Promise.all([

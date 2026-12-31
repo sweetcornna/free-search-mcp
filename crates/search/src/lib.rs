@@ -6,7 +6,7 @@
 //! deadlines ([`kernel`]), weighted RRF with host-canonical fuzzy dedup
 //! ([`rank`]), the CJK-fixed coherence guard ([`coherence`]), the extractive
 //! lead ([`lead`]), the persisted circuit breaker of `fsm-net`
-//! ([`fsm_net::EngineHealth`]) and the `v4`
+//! ([`fsm_net::EngineHealth`]) and the `v6`
 //! search cache with single-flight ([`cache`]). [`eval_replay`] replays the
 //! ranking fixtures offline.
 
@@ -25,7 +25,7 @@ pub mod rank;
 pub use filters::classify_source;
 
 use async_trait::async_trait;
-use cache::{KeyParts, cache_key};
+use cache::{CacheWrites, KeyParts, RowWriter, cache_key_on};
 use filters::Filters;
 use fsm_core::scopes;
 use fsm_core::{
@@ -41,6 +41,31 @@ use std::sync::Arc;
 use std::time::Duration;
 use tokio::time::Instant;
 
+/// Search cached pages for both the MCP renderer and the search facade.
+pub async fn search_cache(
+    store: &dyn fsm_core::StoreApi,
+    query: &str,
+    limit: u32,
+    domains: &[String],
+    freshness: Option<fsm_core::Freshness>,
+    max_age_hours: Option<f64>,
+    cx: &CallCx,
+) -> Result<Vec<fsm_core::CacheHit>, FsmError> {
+    let filters = Filters::new(domains, freshness);
+    let accept: Option<Box<fsm_core::CacheHitFilter>> =
+        if filters.has_domains() || freshness.is_some() {
+            let today = jiff::ZonedDateTime::now().date();
+            Some(Box::new(move |url, date| {
+                filters.allows_url(url) && !filters.outside_window(date, today)
+            }))
+        } else {
+            None
+        };
+    let max_age_s = max_age_hours.map(fsm_core::max_age_seconds);
+    cx.wait_for(store.cache_search_filtered(query, limit, max_age_s, accept))
+        .await?
+}
+
 /// The `search` kernel.
 pub struct SearchService {
     reg: Arc<Registry>,
@@ -49,8 +74,8 @@ pub struct SearchService {
     health_loaded: tokio::sync::OnceCell<()>,
     /// Single-flight: concurrent identical searches share one run.
     flights: moka::future::Cache<String, Arc<SearchResponse>>,
-    /// Agent-lane coordination & late-merge row ownership (ruling R5).
-    agent_lane: Arc<agent_lane::AgentLaneState>,
+    writes: CacheWrites,
+    agent_lane: agent_lane::AgentLaneState,
 }
 
 impl SearchService {
@@ -75,7 +100,8 @@ impl SearchService {
                 .max_capacity(1024)
                 .time_to_live(Duration::ZERO)
                 .build(),
-            agent_lane: Arc::new(agent_lane::AgentLaneState::new()),
+            writes: CacheWrites::default(),
+            agent_lane: agent_lane::AgentLaneState::new(),
         }
     }
 
@@ -113,11 +139,22 @@ impl SearchService {
     /// `scope="cache"`: full-text search over pages fetched earlier.
     async fn cache_scope(
         &self,
+        req: &SearchRequest,
         query: &str,
         limit: u32,
         started: Instant,
+        cx: &CallCx,
     ) -> Result<SearchResponse, FsmError> {
-        let rows = self.deps.store.cache_search(query, limit).await?;
+        let rows = search_cache(
+            self.deps.store.as_ref(),
+            query,
+            limit,
+            req.domains.as_deref().unwrap_or_default(),
+            req.freshness,
+            req.max_age_hours,
+            cx,
+        )
+        .await?;
         let mut resp = SearchResponse::new(query, "cache");
         resp.results = rows
             .into_iter()
@@ -125,7 +162,7 @@ impl SearchService {
             .map(|(i, c)| {
                 let mut h = Hit::new(c.title, c.url);
                 h.snippet = c.snippet;
-                h.date_source = c.date.as_ref().map(|_| "snippet".to_owned());
+                h.date_source = c.date.as_ref().map(|_| "structured".to_owned());
                 h.date = c.date;
                 h.source = "cache".to_owned();
                 h.sources = vec!["cache".to_owned()];
@@ -157,9 +194,11 @@ impl SearchService {
         query: &str,
         token: &str,
         plan: &Plan,
+        lane_plan: agent_lane::LanePlan,
         lang: Option<String>,
         limit: u32,
-        key: &str,
+        writer: RowWriter,
+        today: jiff::civil::Date,
         cancel: &CancellationToken,
         budget: Duration,
         started: Instant,
@@ -176,12 +215,10 @@ impl SearchService {
             domains,
             host_class: plan.host_class,
             weighting: &plan.weighting,
-            today: jiff::ZonedDateTime::now().date(),
+            today,
             coherence: cfg.coherence_guard_enabled,
         };
         let deadlines = Deadlines::new(cfg, budget.saturating_sub(started.elapsed()));
-        let health = cfg.health_enabled.then_some(&*self.breaker);
-        let lane_plan = agent_lane::plan_lane(plan, cfg, &self.reg, health, &self.agent_lane);
         let lctx = agent_lane::LaneCtx::from_ctx(&ctx, Arc::clone(&self.deps.cfg));
         let spawned_lane = agent_lane::spawn_lane(lane_plan, &lctx);
 
@@ -202,17 +239,26 @@ impl SearchService {
 
         let decls: Vec<&SourceDecl> = run.lanes.iter().map(|l| l.seat.src.decl()).collect();
         let base_degraded = plan.auto_pool && merged.standing < cfg.min_healthy_engines;
-        let base_ttl = cache::ttl(
-            token,
-            plan.scope.id,
-            req.freshness,
-            &decls,
-            base_degraded,
-            cfg,
-        );
+        // A short caller can return partial results. It must not replace a
+        // simultaneous full-budget refresh, including via a late agent reply.
+        let cut_short = budget < Deadlines::configured(cfg)
+            && run
+                .lanes
+                .iter()
+                .any(|lane| matches!(lane.outcome, Outcome::Cut(Cut::Hard)));
+        let base_ttl = if cut_short {
+            0
+        } else {
+            cache::ttl(
+                token,
+                plan.scope.id,
+                req.freshness,
+                &decls,
+                base_degraded,
+                cfg,
+            )
+        };
         let cacheable = base_ttl > 0;
-        let keyless_buckets = agent_lane::extract_keyless_buckets(&run, &merged);
-
         let lane_settlement = agent_lane::await_and_settle(
             spawned_lane,
             &run,
@@ -225,14 +271,18 @@ impl SearchService {
             cancel,
         )
         .await;
+        if cancel.is_cancelled() {
+            return Err(FsmError::Timeout(0));
+        }
 
         let mut resp = SearchResponse::new(query, plan.scope.id);
+        let retrieved = Instant::now();
         resp.retrieved_at = Some(format!("{:.0}", jiff::Timestamp::now()));
         resp.notes = build_notes(req, plan, &run, &merged, &ctx);
-        let final_results = if lane_settlement.report.is_some() {
-            lane_settlement.merged_results
-        } else {
+        let final_results = if lane_settlement.merged_results.is_empty() {
             merged.results
+        } else {
+            lane_settlement.merged_results
         };
         resp.lead = lead::lead_snippet(query, &final_results, &plan.weighting.direct);
         if let Some(note) = lane_settlement.extra_note {
@@ -245,41 +295,40 @@ impl SearchService {
             }
         }
         resp.agent_lane = lane_settlement.report;
-        resp.cache_key = Some(key.to_owned());
+        resp.cache_key = Some(writer.key().to_owned());
         resp.results = final_results;
         resp.elapsed_ms = ms(started);
 
-        let effective_degraded = base_degraded || lane_settlement.lane_missing;
-        let ttl = cache::ttl(
-            token,
-            plan.scope.id,
-            req.freshness,
-            &decls,
-            effective_degraded,
-            cfg,
-        );
-        let row_gen = self.agent_lane.claim_row(key);
+        // A late success lifts the pending cap, never an earlier failure's cap.
+        let full_ttl = if lane_settlement.transient_failure {
+            base_ttl.min(cache::DEGRADED_TTL_S)
+        } else {
+            base_ttl
+        };
+        let ttl = if lane_settlement.late_tasks.is_empty() {
+            full_ttl
+        } else {
+            full_ttl.min(cache::DEGRADED_TTL_S)
+        };
         if ttl > 0
             && !resp.results.is_empty()
-            && let Err(e) = self.deps.store.search_cache_put(key, &resp, ttl).await
+            && let Err(e) = writer.put(self.deps.store.as_ref(), &resp, ttl).await
         {
             tracing::warn!(error = %e, "search cache write failed");
         }
-        if cacheable && !lane_settlement.late_tasks.is_empty() {
+        if !lane_settlement.late_tasks.is_empty() {
             agent_lane::spawn_late_merge(
-                key.to_owned(),
-                row_gen,
-                base_ttl,
-                started,
+                writer,
+                full_ttl,
+                retrieved,
                 resp.clone(),
-                keyless_buckets,
+                agent_lane::into_keyless_buckets(run, &merged.off_topic),
                 lane_settlement.settled_buckets,
                 lane_settlement.late_tasks,
                 lane_settlement.max_timeout,
                 lctx,
                 Arc::clone(&self.breaker),
                 Arc::clone(&self.deps.store),
-                Arc::clone(&self.agent_lane),
             );
         }
         Ok(resp)
@@ -331,26 +380,8 @@ impl SearchService {
     }
 }
 
-/// Cancels a flight's child token when the leading caller's future is dropped.
-struct CancelOnDrop(CancellationToken);
-
-impl Drop for CancelOnDrop {
-    fn drop(&mut self) {
-        self.0.cancel();
-    }
-}
-
 fn ms(started: Instant) -> u64 {
     u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX)
-}
-
-/// An error shared by single-flight joiners, rebuilt (`FsmError` is not `Clone`).
-fn rebuild(e: &FsmError) -> FsmError {
-    match e {
-        FsmError::Timeout(ms) => FsmError::Timeout(*ms),
-        FsmError::InvalidInput(m) => FsmError::InvalidInput(m.clone()),
-        other => FsmError::internal("search", other.to_string()),
-    }
 }
 
 fn short(s: &str) -> String {
@@ -388,6 +419,34 @@ fn failure_note(lane: &Lane) -> Option<String> {
     Some(format!("{id} ({what})"))
 }
 
+/// These warnings describe the caller's source list, which can differ between
+/// callers sharing the same effective engines, cache entry or in-flight search.
+fn finish(
+    mut resp: SearchResponse,
+    plan: &Plan,
+    req: &SearchRequest,
+    started: Instant,
+) -> SearchResponse {
+    // Count the results the caller will see, including any late agent merge.
+    resp.notes
+        .extend(notes::freshness_note(&resp.results, req.freshness));
+    resp.notes.extend(plan.ambiguous.iter().cloned());
+    if !plan.unknown.is_empty() {
+        resp.notes.push(format!(
+            "Unknown source(s) skipped: {}. Find source ids with catalog.search(...).",
+            plan.unknown.join(", ")
+        ));
+    }
+    if !plan.no_search_op.is_empty() {
+        resp.notes.push(format!(
+            "{} cannot search; call their ops directly with exec.",
+            plan.no_search_op.join(", ")
+        ));
+    }
+    resp.elapsed_ms = ms(started);
+    resp
+}
+
 fn build_notes(
     req: &SearchRequest,
     plan: &Plan,
@@ -396,18 +455,6 @@ fn build_notes(
     ctx: &Ctx<'_>,
 ) -> Vec<String> {
     let mut notes = Vec::new();
-    if !plan.unknown.is_empty() {
-        notes.push(format!(
-            "Unknown source(s) skipped: {}. Find source ids with catalog.search(...).",
-            plan.unknown.join(", ")
-        ));
-    }
-    if !plan.no_search_op.is_empty() {
-        notes.push(format!(
-            "{} cannot search; call their ops directly with exec.",
-            plan.no_search_op.join(", ")
-        ));
-    }
     if !plan.explicit && !plan.claimants.is_empty() {
         notes.push(format!(
             "Auto-routed to {}: they claim this query.",
@@ -512,9 +559,6 @@ fn build_notes(
             notes.push(h);
         }
     }
-    if let Some(n) = notes::freshness_note(&merged.results, req.freshness) {
-        notes.push(n);
-    }
     notes
 }
 
@@ -545,11 +589,13 @@ impl SearchApi for SearchService {
                     "scope=\"catalog\" lists sources, not web results: call catalog.search(...)",
                 ));
             }
-            "cache" => return self.cache_scope(&query, limit, started).await,
+            "cache" => return self.cache_scope(&req, &query, limit, started, cx).await,
             _ => {}
         }
-        self.load_health().await;
         let cfg = &*self.deps.cfg;
+        if cfg.health_enabled && self.health_loaded.get().is_none() {
+            cx.wait_for(self.load_health()).await?;
+        }
         let asked_lang = req
             .lang
             .as_deref()
@@ -562,12 +608,25 @@ impl SearchApi for SearchService {
         let health = cfg.health_enabled.then_some(&*self.breaker);
         let plan = plan::build(&req, &query, scope, lang.as_deref(), &self.reg, cfg, health)?;
         let domains = req.domains.clone().unwrap_or_default();
-        let lane_nom = agent_lane::lane_nominal(&plan, cfg, &self.reg, &self.agent_lane);
+        let lane_plan = agent_lane::plan_lane(&plan, cfg, &self.reg, health, &self.agent_lane);
         let mut key_sources = plan.nominal.clone();
-        for id in &lane_nom {
+        if plan.explicit {
+            // The same IDs in auto mode can be replaced or augmented by reserves.
+            key_sources.push("mode:explicit".to_owned());
+        }
+        // A specialist can be present in the default pool even when routing
+        // is disabled, so the source set alone does not identify its weight.
+        for id in &plan.weighting.native {
+            key_sources.push(format!("native:{id}"));
+        }
+        for id in &plan.weighting.direct {
+            key_sources.push(format!("direct:{id}"));
+        }
+        for id in &lane_plan.nominal {
             key_sources.push(format!("agent:{id}"));
         }
-        let key = cache_key(
+        let today = jiff::ZonedDateTime::now().date();
+        let key = cache_key_on(
             &KeyParts {
                 query: &query,
                 scope: scope.id,
@@ -578,57 +637,59 @@ impl SearchApi for SearchService {
                 limit,
             },
             cfg,
+            today,
         );
+        let writer = self.writes.claim_row(&key);
         let seated: Vec<&SourceDecl> = plan.seats.iter().map(|s| s.src.decl()).collect();
         let ttl = cache::ttl(&token, scope.id, req.freshness, &seated, false, cfg);
-        let max_age = req.max_age_hours.map(|h| {
-            if h.is_finite() && h > 0.0 {
-                (h * 3600.0) as u64
-            } else {
-                0
-            }
-        });
+        let max_age = req.max_age_hours.map(fsm_core::max_age_seconds);
         if ttl > 0 && max_age != Some(0) {
             let read_age = max_age.map_or(ttl, |m| m.min(ttl));
-            match self.deps.store.search_cache_get(&key, Some(read_age)).await {
+            match cx
+                .wait_for(self.deps.store.search_cache_get(&key, Some(read_age)))
+                .await?
+            {
                 Ok(Some((mut resp, age))) => {
                     resp.cached = true;
                     resp.cache_age_s = Some(age);
                     resp.cache_key = Some(key);
-                    resp.elapsed_ms = ms(started);
-                    return Ok(resp);
+                    return Ok(finish(resp, &plan, &req, started));
                 }
                 Ok(None) => {}
                 Err(e) => tracing::warn!(error = %e, "search cache read failed"),
             }
         }
-        let search_deadline = Duration::from_secs_f64(cfg.search_deadline_s.clamp(0.5, 120.0));
+        let search_deadline = Deadlines::configured(cfg);
         if ttl == 0 || max_age == Some(0) || budget < search_deadline {
-            return self
+            let resp = self
                 .execute(
-                    &req, &query, &token, &plan, lang, limit, &key, &cx.cancel, budget, started,
+                    &req, &query, &token, &plan, lane_plan, lang, limit, writer, today, &cx.cancel,
+                    budget, started,
                 )
-                .await;
+                .await?;
+            return Ok(finish(resp, &plan, &req, started));
         }
         // Single-flight for normal cacheable searches: cancelling one caller
-        // drops only its own wait; if it was the leader, CancelOnDrop aborts
+        // drops only its own wait; if it was the leader, the drop guard aborts
         // its engines and moka automatically lets a remaining waiter retry.
         // Zero TTL guarantees no caller arriving after completion sees a stale
         // flight entry (subsequent hits come from StoreApi with max_age checks).
         let flight = tokio::select! {
             biased;
             () = cx.cancel.cancelled() => return Err(FsmError::Timeout(0)),
-            res = self.flights.try_get_with(key.clone(), async {
+            res = self.flights.try_get_with(key, async {
                 let flight_cancel = CancellationToken::new();
-                let _guard = CancelOnDrop(flight_cancel.clone());
+                let _guard = flight_cancel.clone().drop_guard();
                 self.execute(
                     &req,
                     &query,
                     &token,
                     &plan,
-                    lang.clone(),
+                    lane_plan,
+                    lang,
                     limit,
-                    &key,
+                    writer,
+                    today,
                     &flight_cancel,
                     search_deadline,
                     started,
@@ -638,12 +699,8 @@ impl SearchApi for SearchService {
             }) => res,
         };
         match flight {
-            Ok(resp) => {
-                let mut resp = (*resp).clone();
-                resp.elapsed_ms = ms(started);
-                Ok(resp)
-            }
-            Err(e) => Err(rebuild(&e)),
+            Ok(resp) => Ok(finish(Arc::unwrap_or_clone(resp), &plan, &req, started)),
+            Err(e) => Err(Arc::unwrap_or_clone(e)),
         }
     }
 }

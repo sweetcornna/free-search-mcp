@@ -1,7 +1,7 @@
 # Usage Guide
 
-`free-search-mcp` 1.0 exposes exactly **three MCP tools** (`search`, `exec`,
-and `ask`) covering 500+ keyless web, academic, and specialist sources,
+`free-search-mcp` 1.1 exposes exactly **three MCP tools** (`search`, `exec`,
+and `ask`) covering 600+ web, academic, and specialist sources,
 optional answer-agent synthesis and signed-in `codex`/`antigravity` agent lane,
 document parsing, and local FTS5 caching. For install steps see
 [INSTALL.md](INSTALL.md), [CODEX_SEARCH.md](CODEX_SEARCH.md), and
@@ -37,7 +37,7 @@ See [DELEGATION.md](DELEGATION.md) for configuring answer-agent backends (`api`,
 ## Tool 2: `search`
 
 Plain-parameter discovery across live verticals, the local FTS5 page cache, and
-the zero-network catalog of 500+ sources & Host APIs.
+the zero-network catalog of 600+ sources & Host APIs.
 
 ### Parameters
 
@@ -45,7 +45,7 @@ the zero-network catalog of 500+ sources & Host APIs.
 |---|---|---|---|
 | `query` | `string` *(required)* | — | Keywords, DOI/arXiv/CVE, FTS5 query (`scope="cache"`), or capability keywords (`scope="catalog"`) |
 | `scope` | `string` | `"web"` | Vertical scope, sub-scope, synonym, `"cache"`, or `"catalog"` |
-| `sources` | `string[]` | *(auto)* | Explicit source IDs from `catalog`; bypasses default pool & scope routing |
+| `sources` | `string[]` | *(auto)* | Source IDs or unique aliases from the catalog. An explicit selection overrides automatic routing. |
 | `freshness` | `"day" \| "week" \| "month" \| "year"` | *(none)* | Recency hint; `"day"`/`"week"` also join `googlenews` |
 | `domains` | `string[]` | *(none)* | `"example.com"` includes, `"-example.com"` excludes |
 | `lang` | `string` | *(auto)* | Optional BCP-47 locale hint (auto-detected from query script when omitted) |
@@ -71,16 +71,27 @@ the zero-network catalog of 500+ sources & Host APIs.
 | `forum` | No | `social`, `community`, `qa` | `stackexchange`, `hackernews`, `lobsters`, `devto`, `bluesky`, Discourse/Fediverse instances |
 | `reference` / `reference.geo` | No | `weather`, `calendar`, `stats`, `wiki`, `geo`, `maps`, `places` | `wikidata`, `wikipedia`, `rdap`, `openmeteo`, `wdi`, `holidays`, `worldclock`, `nominatim`, `overpass_osm` |
 | `cache` | Yes (0 net) | `local_cache` | SQLite FTS5 search over pages already fetched by this server |
-| `catalog` | Yes (0 net) | `sdk`, `api`, `tools`, `engines`, `sources`, `目录` | BM25 + fuzzy lookup across all 500+ sources, 18 protocol adapters, and `exec` Host APIs |
+| `catalog` | Yes (0 net) | `sdk`, `api`, `tools`, `engines`, `sources`, `目录` | BM25 + fuzzy lookup across all 600+ sources, 18 protocol adapters, and `exec` Host APIs |
+
+Use an exact ID or alias to target a specialist directly. For example, this
+`search` request finds Hong Kong addresses in Chinese and English.
+
+```json
+{"query":"海怡半島", "sources":["香港地址查询"], "limit":3}
+```
 
 ### Direct-Fact Auto-Routing
 
-On `scope="web"` and `scope="code"`, 14 specialist claimant sources inspect the
-query offline and automatically join with a `×5.0` RRF boost when the query
-asks a direct registry question:
+Specialist sources inspect the query locally. On `scope="web"`, a direct match
+can join the default pool. In a vertical such as `code`, the specialists come
+from that scope. The first hit of a direct answer gets a `×5.0` ranking weight.
 
 ```json
 {"query": "tokio crate latest stable version", "scope": "code"}
+{"query": "Flutter SDK latest version", "scope": "code"}
+{"query": "Flutter 包 riverpod 最新版本", "scope": "code"}
+{"query": "Arch Linux ripgrep latest version", "scope": "code"}
+{"query": "When was astral-sh/uv 0.5.0 released?", "sources": ["github_releases"]}
 {"query": "CVE-2024-3094"}
 {"query": "100 usd to cny"}
 {"query": "上海明天天气"}
@@ -121,7 +132,19 @@ was retrieved. A cached search can lead to a fresh page. In JavaScript, use
 `brief.search.retrievedAt` and `brief.pages[i].retrievedAt` for those two
 timestamps. Older cache entries may omit the search timestamp.
 
-Or search, filter, and batch-fetch with `Promise.all`:
+`web.research` accepts `sources` to select providers and `maxAgeHours` to
+limit the age of both search and page cache entries. Use `0` for a live read.
+It checks the final URL and publication date again after following redirects.
+
+```js
+web.research("PowerShell modules", {
+  sources: ["microsoft_learn"], domains: ["learn.microsoft.com"],
+  depth: 2, maxAgeHours: 0,
+})
+```
+
+`web.fetchBatch` fetches repeated URLs once per batch and returns one slot per
+input, in input order.
 
 ```js
 async () => {
@@ -194,12 +217,17 @@ Discoverable scholarly entity helpers:
 - `await scholar.venue("NeurIPS")`
 - `await scholar.grants("CRISPR", { limit: 10 })`
 
-#### 5. Discover and call 500+ specialist sources & 18 protocols (`catalog.*` + `source.*`)
+#### 5. Discover and call 600+ cataloged sources & 18 protocols (`catalog.*` + `source.*`)
+
+Use `keylessOnly: true` to hide operations that require an API key or sign-in.
+Some sources offer both public and restricted operations. Inspect individual
+operations with `catalog.describe("pub.dev.package")`. A source ID takes
+precedence over an alias. If an alias matches several sources, use an ID.
 
 ```js
 async () => {
-  const hits = await catalog.search("clinical trials cancer", { limit: 5 });
-  const detail = await catalog.describe("clinicaltrials");
+  const hits = await catalog.search("clinical trials cancer", { limit: 5, keylessOnly: true });
+  const detail = await catalog.describe("clinicaltrials.search");
   const out = await source.call("clinicaltrials.search", {
     query: "KRAS G12C",
     limit: 5,
@@ -208,8 +236,57 @@ async () => {
 }
 ```
 
-Call any ad-hoc protocol endpoint directly (OAI-PMH, CKAN, Socrata,
-OpenDataSoft, SPARQL, MediaWiki, Discourse, WordPress, RSS/Atom, SRU, etc.):
+Latest stable Node.js, Python and Rust versions come from the official
+release feeds. A release date question such as `When was Python 3.14 released?`
+looks up 3.14.0. A direct `python_releases.search` for `3.14` lists the
+newest patch first. Use `endoflife.search` for support windows and end dates.
+For SDK releases, choose a channel. For a package, use its registry name.
+GitHub release lookups use the exact version tag, including a leading `v`
+when the project uses one.
+
+```js
+Promise.all([
+  source.call("nodejs_releases.search", { query: "22", limit: 3 }),
+  source.call("python_releases.search", { query: "3.13" }),
+  source.call("rust_releases.search", {}),
+  source.call("rust_releases.release", { version: "1.85.0" }),
+  source.call("dart_sdk.search", { channel: "stable" }),
+  source.call("flutter_sdk.search", { channel: "beta" }),
+  source.call("pub.dev.package", { name: "http_parser" }),
+])
+```
+
+For a weather forecast, querying stations by province distinguishes places
+with the same name, such as 朝阳 in Beijing and Liaoning.
+
+```js
+async () => {
+  const { items } = await source.call("cma_weather.stations", {
+    province: "北京市", query: "朝阳区",
+  });
+  if (items.length !== 1) return items;
+  return source.call("中国气象局.search", { query: items[0].id });
+}
+```
+
+Use the continuation parameter shown by `catalog.describe`. For MediaWiki,
+pass the returned `nextCursor` as the next `offset`. The same operation is
+available via a named instance or a protocol endpoint.
+
+```js
+async () => {
+  const params = { query: "史記", limit: 2 };
+  const first = await source.call("wikisource_zh.search", params);
+  if (first.nextCursor == null) return first.items;
+  const next = await source.protocol("mediawiki", "https://zh.wikisource.org", "search", {
+    ...params, offset: first.nextCursor,
+  });
+  return [...first.items, ...next.items];
+}
+```
+
+Other protocols include OAI-PMH, CKAN, Socrata, OpenDataSoft, SPARQL,
+Discourse, WordPress, RSS/Atom and SRU.
 
 ```js
 source.protocol("ckan", "https://catalog.data.gov/api/3", "search", {
@@ -260,8 +337,11 @@ free-search-mcp login status               # inspect stored OAuth sign-ins
 free-search-mcp login logout codex         # remove stored OAuth tokens
 free-search-mcp config                     # inspect resolved config (secrets redacted)
 free-search-mcp doctor                     # check TLS, SSRF/Fake-IP TUN, cache, and probes
-free-search-mcp sources                    # list all registered sources and availability
-free-search-mcp probe                      # run live health probes
+free-search-mcp sources                    # list the first 25 catalog entries
+free-search-mcp sources --group source --limit 1000 --json
+free-search-mcp sources --group academic --capability grants --keyless-only
+free-search-mcp sources --describe pub.dev.package
+free-search-mcp probe microsoft_learn --query PowerShell --limit 1 --json
 free-search-mcp eval-replay                # replay offline ranking benchmarks
 ```
 

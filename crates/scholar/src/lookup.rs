@@ -17,8 +17,10 @@
 use crate::ids::Pid;
 use fsm_core::fixture::{request_url, sha256_hex};
 use fsm_core::{
-    Bytes, CancellationToken, FsmError, HttpRequest, NetCx, Registry, SourceDeps, TransportProfile,
+    Bytes, CallCx, CancellationToken, FsmError, HttpRequest, NetCx, Registry, SourceDeps,
+    TransportProfile,
 };
+use fsm_search::cache::CacheWrites;
 use percent_encoding::{AsciiSet, CONTROLS, utf8_percent_encode};
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
@@ -230,10 +232,29 @@ impl Bench {
 }
 
 /// Request context of one lookup batch.
-#[derive(Clone)]
 pub(crate) struct LookupCx {
     pub cancel: CancellationToken,
-    pub timeout: Duration,
+    timeout: Duration,
+    deadline: tokio::time::Instant,
+    max_age_s: Option<u64>,
+}
+
+impl LookupCx {
+    pub(crate) fn new(cx: &CallCx, timeout: Duration, max_age_s: Option<u64>) -> Self {
+        Self {
+            cancel: cx.cancel.child_token(),
+            timeout,
+            deadline: tokio::time::Instant::from_std(cx.deadline),
+            max_age_s,
+        }
+    }
+
+    pub(crate) fn remaining(&self) -> Duration {
+        self.timeout.min(
+            self.deadline
+                .saturating_duration_since(tokio::time::Instant::now()),
+        )
+    }
 }
 
 /// Issues lookups for one `ScholarCore`.
@@ -241,6 +262,7 @@ pub(crate) struct Http<'a> {
     pub reg: &'a Registry,
     pub deps: &'a SourceDeps,
     pub bench: &'a Bench,
+    pub writes: &'a CacheWrites,
     pub clock: &'a Clock,
 }
 
@@ -267,15 +289,19 @@ impl Http<'_> {
 
     /// Send one GET (cache → bench → network) and classify the outcome.
     pub(crate) async fn fetch(&self, p: Provider, req: HttpRequest, lcx: &LookupCx) -> Fetched {
-        let cache_key = request_url(&req).ok().map(|u| {
-            format!(
+        let writer = request_url(&req).ok().map(|u| {
+            self.writes.claim_row(&format!(
                 "scholar:v1:{}:{}",
                 p.id(),
                 &sha256_hex(u.as_str().as_bytes())[..32]
-            )
+            ))
         });
-        if let Some(key) = &cache_key
-            && let Ok(Some((body, _, _))) = self.deps.store.api_cache_get(key).await
+        if let Some(writer) = &writer
+            && let Ok(Some((body, _, _))) = self
+                .deps
+                .store
+                .api_cache_get_with_age(writer.key(), lcx.max_age_s)
+                .await
         {
             return if body.as_ref() == b"null" {
                 Fetched::NotFound
@@ -286,18 +312,24 @@ impl Http<'_> {
         if let Some(t) = self.bench.until(p, self.deps, self.now()).await {
             return Fetched::Benched(t);
         }
+        // A registry can lead to a second lookup; both share the caller's deadline.
+        let timeout = lcx.remaining();
+        if timeout.is_zero() {
+            return Fetched::Failed("lookup deadline reached".into());
+        }
         let req = req.for_source(p.id()).with_max_bytes(MAX_BYTES);
-        let mut ncx = NetCx::new(lcx.cancel.child_token(), lcx.timeout);
+        let mut ncx = NetCx::new(lcx.cancel.child_token(), timeout);
+        let _cancel_on_drop = ncx.cancel.clone().drop_guard();
         let (bucket, rps) = self.limits(p);
         ncx.host_bucket = Some(bucket);
         ncx.rps = Some(rps);
-        let sent = tokio::time::timeout(
-            lcx.timeout,
-            self.deps.net.send(req, TransportProfile::Plain, &ncx),
-        )
-        .await;
+        let sent = tokio::select! {
+            biased;
+            () = lcx.cancel.cancelled() => return Fetched::Failed("cancelled".into()),
+            response = tokio::time::timeout(timeout, self.deps.net.send(req, TransportProfile::Plain, &ncx)) => response,
+        };
         let outcome = match sent {
-            Err(_) => Fetched::Failed(format!("timed out after {} ms", lcx.timeout.as_millis())),
+            Err(_) => Fetched::Failed(format!("timed out after {} ms", timeout.as_millis())),
             // The net layer returns an upstream 429 as a status; its
             // RateLimited error is a LOCAL wait (shared bucket or a
             // Retry-After penalty): not a reason to bench for the day.
@@ -332,18 +364,18 @@ impl Http<'_> {
                 s => Fetched::Failed(format!("HTTP {s}")),
             },
         };
-        if let Some(key) = &cache_key {
-            let put = match &outcome {
+        if let Some(writer) = writer {
+            let cache_entry = match &outcome {
                 Fetched::Found(b) => Some((b.as_ref(), p.cache_ttl_s())),
                 Fetched::NotFound => Some((b"null".as_slice(), NOT_FOUND_TTL_S)),
                 _ => None,
             };
-            if let Some((body, ttl)) = put {
-                let _ = self
-                    .deps
-                    .store
-                    .api_cache_put(key, p.id(), body, None, None, ttl)
-                    .await;
+            if let Some((body, ttl)) = cache_entry {
+                let put =
+                    self.deps
+                        .store
+                        .api_cache_put(writer.key(), p.id(), body, None, None, ttl);
+                let _ = writer.write(put).await;
             }
         }
         outcome

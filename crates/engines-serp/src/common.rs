@@ -952,6 +952,7 @@ pub fn net_cx_with_deadline(
     let mut ncx = NetCx::new(cancel.clone(), deadline.remaining()?);
     ncx.host_bucket = Some(source_id.to_owned());
     ncx.rps = rps;
+    ncx.auxiliary = rps.is_none();
     Ok(ncx)
 }
 
@@ -961,6 +962,7 @@ pub fn net_cx_with_deadline(
 pub fn aux_net_cx(base: &NetCx, deadline: CallDeadline) -> Result<NetCx, FsmError> {
     let mut aux = base.clone();
     aux.rps = None;
+    aux.auxiliary = true;
     aux.timeout = deadline.remaining()?;
     Ok(aux)
 }

@@ -1,0 +1,33 @@
+{
+  "version": 1,
+  "source": "swift_forums",
+  "op": "search",
+  "recordedAt": "2026-12-31T09:21:46Z",
+  "exchanges": [
+    {
+      "request": {
+        "method": "GET",
+        "url": "https://forums.swift.org/search.json?q=actor+isolation",
+        "headersSubset": {
+          "accept": "application/json"
+        },
+        "bodySha256": null
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "content-type",
+            "application/json; charset=utf-8"
+          ],
+          [
+            "cache-control",
+            "no-cache, no-store"
+          ]
+        ],
+        "bodyText": "{\"posts\":[{\"id\":225734,\"created_at\":\"2021-08-11T16:08:34.713Z\",\"like_count\":0,\"blurb\":\"...now all of our dependencies are compiling, but I don't know if the app code was broken before now. I'm getting an error on one of my subclasses about actor isolation. I have made no changes from what compiles successfully in Xcode 12, so nothing in the app (or dependencies) is explicitly marked @MainActor . What's...\",\"post_number\":1,\"topic_id\":51123},{\"id\":285949,\"created_at\":\"2023-03-18T16:40:11.099Z\",\"like_count\":0,\"blurb\":\"Hi, Overview When I execute the code (given below) I get the following warning: Non-sendable type '() throws - &gt; ()' exiting actor-isolated context in call to non-isolated instance method 'perform(schedule:_:)' cannot cross actor boundary Questions: What should I do to fix the warning? Is this a ...\",\"post_number\":1,\"topic_id\":63798}],\"topics\":[{\"id\":51123,\"title\":\"Main actor-isolated class 'FetchedDataSource' has different actor isolation from nonisolated superclass 'DataSource'\",\"slug\":\"main-actor-isolated-class-fetcheddatasource-has-different-actor-isolation-from-nonisolated-superclass-datasource\",\"posts_count\":2,\"created_at\":\"2021-08-11T16:08:34.660Z\",\"last_posted_at\":\"2021-08-11T23:00:58.673Z\"},{\"id\":63798,\"title\":\"Non-sendable type '() throws -> ()' exiting actor-isolated context in call to non-isolated instance method 'perform(schedule:_:)' cannot cross actor boundary\",\"slug\":\"non-sendable-type-throws-exiting-actor-isolated-context-in-call-to-non-isolated-instance-method-perform-schedule-cannot-cross-actor-boundary\",\"posts_count\":9,\"created_at\":\"2023-03-18T16:40:11.038Z\",\"last_posted_at\":\"2023-03-20T05:26:30.549Z\"}],\"grouped_search_result\":{\"more_full_page_results\":true,\"term\":\"actor isolation\"}}",
+        "bodyB64": null
+      }
+    }
+  ]
+}

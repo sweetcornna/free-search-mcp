@@ -1,0 +1,37 @@
+{
+  "version": 1,
+  "source": "nasa_science_wp",
+  "op": "search",
+  "recordedAt": "2026-12-31T09:23:16Z",
+  "exchanges": [
+    {
+      "request": {
+        "method": "GET",
+        "url": "https://science.nasa.gov/wp-json/wp/v2/search?search=Mars&per_page=2",
+        "headersSubset": {
+          "accept": "application/json"
+        },
+        "bodySha256": null
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "content-type",
+            "application/json; charset=UTF-8"
+          ],
+          [
+            "x-wp-totalpages",
+            "13586"
+          ],
+          [
+            "cache-control",
+            "max-age=60"
+          ]
+        ],
+        "bodyText": "[{\"id\":1509704,\"title\":\"Rubies on Mars?\",\"url\":\"https://science.nasa.gov/blog/rubies-on-mars/\",\"type\":\"post\",\"subtype\":\"post\"},{\"id\":1446027,\"title\":\"Mars Exploration Science\",\"url\":\"https://science.nasa.gov/planetary-science/programs/mars-exploration/mars-science-objectives/\",\"type\":\"post\",\"subtype\":\"topic\"}]",
+        "bodyB64": null
+      }
+    }
+  ]
+}

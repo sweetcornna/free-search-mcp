@@ -4,7 +4,7 @@ This plugin is the recommended way to install
 [free-search-mcp](https://github.com/sweetcornna/free-search-mcp) 1.1. It gives
 **Claude Code**, **Codex**, and **Antigravity (`agy`)** — plus any Agent Plugins
 v1 client such as Hermes — a single-binary Rust MCP server with **3 tools**
-(`search`, `exec`, and `ask`), **500+ keyless sources**, two research skills
+(`search`, `exec`, and `ask`), **600+ cataloged sources**, two research skills
 (`verified-research` and `scholar-research`), a `quick-search` subagent, and
 Antigravity standing rules, with no API key and no signup.
 
@@ -78,7 +78,7 @@ The server always exposes exactly **three tools** (`tools/list` ≤ 6,800 bytes)
    the best dated passages with sources. In `"agent"` mode (or `"auto"` when an
    answer-agent backend is configured), the answer agent writes a short sourced
    answer from that evidence.
-2. **`search`**: Multi-engine web and vertical search across 500+ sources
+2. **`search`**: Multi-engine web and vertical search across 600+ sources
    (`web`, `academic`, `news`, `code`, `docs`, `dataset`, `finance`, `security`,
    `gov`, `media`, `commerce`, `forum`, `reference`), optional signed-in agent
    lane (`codex` / opt-in `antigravity`), local FTS5 cache (`scope="cache"`),
@@ -87,7 +87,7 @@ The server always exposes exactly **three tools** (`tools/list` ≤ 6,800 bytes)
    with typed async Host APIs (`web.*` including `web.ask`, `scholar.*`,
    `doc.*`, `source.*`, `cache.*`, `catalog.*`, `util.*`) for parallel
    fetching, document reading, scholarly graphs/full text/integrity/citations,
-   and calling any of the 500+ cataloged sources or 18 generic protocols.
+   and calling any of the 600+ cataloged sources or 18 generic protocols.
 
 The version is pinned to this plugin's own version (`1.1.0`). Installing plugin
 `X.Y.Z` always runs package `X.Y.Z`, and `crates/server/tests/plugin_manifests.rs`

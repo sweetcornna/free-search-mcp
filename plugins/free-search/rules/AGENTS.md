@@ -5,7 +5,7 @@ The `search` MCP server exposes exactly three keyless tools: `ask`, `search`, an
 ## Tool Choice
 
 - Use `ask({ question, freshness?, lang?, domains?, mode?, max_tokens? })` for quick, one-call lookups without writing code (`mode="auto"` uses the configured answer agent or falls back to `mode="fast"`, which checks direct-answer sources first, else searches and reads top pages in parallel with dated passages in ~8 s).
-- Use `search({ query, scope?, sources?, freshness?, domains?, lang?, limit?, max_age_hours? })` for multi-engine discovery (`scope="web"` default, `"academic"`, `"news"`, `"code"`, `"docs"`, `"dataset"`, `"finance"`, `"security"`, `"gov"`, `"media"`, `"commerce"`, `"forum"`, `"reference"`), local FTS5 lookup (`scope="cache"`), or zero-network discovery of 500+ sources and Host APIs (`scope="catalog"`).
+- Use `search({ query, scope?, sources?, freshness?, domains?, lang?, limit?, max_age_hours? })` for multi-engine discovery (`scope="web"` default, `"academic"`, `"news"`, `"code"`, `"docs"`, `"dataset"`, `"finance"`, `"security"`, `"gov"`, `"media"`, `"commerce"`, `"forum"`, `"reference"`), local FTS5 lookup (`scope="cache"`), or zero-network discovery of 600+ sources and Host APIs (`scope="catalog"`).
 - Use `exec({ code, max_tokens?, timeout_s? })` for deeper multi-step research via sandboxed ES2020 JavaScript over the Host SDK: `web.ask`, `web.fetch`, `web.fetchBatch`, `web.research`, `web.compare`, `web.structured`, `web.request` (use `.body` or `.json`), `doc.read`, `doc.outline`, `scholar.*`, `source.call`, `source.protocol`, `cache.*`, `catalog.*`, and `util.*`. Use `Promise.all` to batch reads in one turn.
 
 ## Verification & Safety Rules

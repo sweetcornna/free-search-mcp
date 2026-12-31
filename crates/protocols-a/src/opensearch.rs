@@ -32,6 +32,7 @@ const DEFAULT_PREFER_MIME: &[&str] = &[
 ];
 const OSDD_ACCEPT: &str = "application/opensearchdescription+xml, application/xml";
 const MAX_OSDD_OFFSET: usize = 1_000_000;
+const MAX_PAGE: usize = 1_000;
 
 static TOKEN_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\{([^{}]+)\}").expect("regex"));
 
@@ -77,7 +78,7 @@ impl OpenSearchAdapter {
             .with_param(
                 Param::new("page", ParamType::Int, "1-based result page")
                     .with_default(json!(1))
-                    .with_range(1.0, 1000.0),
+                    .with_range(1.0, MAX_PAGE as f64),
             ),
             OpDecl::new(
                 "describe",
@@ -164,7 +165,7 @@ impl OpenSearchAdapter {
     ) -> Result<ProtocolOutput, FsmError> {
         let query = req_str(params, "query")?;
         let limit = opt_limit(params, "limit", 10, 1, 50)?;
-        let explicit_page = opt_int(params, "page", 1, 1000)?;
+        let explicit_page = opt_int(params, "page", 1, MAX_PAGE as i64)?;
         let page = explicit_page.unwrap_or(1) as usize;
 
         let prefer_mime =
@@ -201,7 +202,7 @@ impl OpenSearchAdapter {
             })?
         };
 
-        let expanded = expand_template(
+        let (expanded, supports_paging) = expand_template(
             &selected,
             &query,
             limit,
@@ -229,14 +230,14 @@ impl OpenSearchAdapter {
                 let val = parse_json(&resp, KIND)?;
                 parse_json_feed(&val, resp.status, page, limit)?
             } else {
-                parse_xml_feed(&body, resp.status, page, limit)?
+                parse_xml_feed(&body, resp.status, page, limit, selected.index_offset)?
             }
         };
 
         hits.truncate(limit);
         let mut out = ProtocolOutput::new(KIND, base_url, "search");
         out.items = hits.into_iter().map(hit_to_value).collect();
-        out.next_cursor = next_cursor;
+        out.next_cursor = next_cursor.filter(|_| supports_paging && page < MAX_PAGE);
         Ok(out)
     }
 }
@@ -364,7 +365,7 @@ fn expand_template(
     lang: Option<&str>,
     upgrade_https: bool,
     strip_unfilled: bool,
-) -> Result<String, FsmError> {
+) -> Result<(String, bool), FsmError> {
     let mut tpl = osdd_url.template.trim().to_owned();
     if upgrade_https && let Some(rest) = tpl.strip_prefix("http://") {
         tpl = format!("https://{rest}");
@@ -474,6 +475,25 @@ fn expand_template(
         pairs.push(("count".to_owned(), limit.to_string()));
     }
 
+    // CiNii Research and KAKEN omit both count and the one-based start
+    // parameter from their descriptors, although their feeds honor both.
+    let cinii_start = !has_start_page
+        && !has_start_index
+        && url.host_str() == Some("cir.nii.ac.jp")
+        && url.path().starts_with("/opensearch/")
+        && !pairs.iter().any(|(key, _)| key == "start");
+    let supports_paging = has_start_page || has_start_index || cinii_start;
+    if page > 1 {
+        if !supports_paging {
+            return Err(FsmError::invalid(
+                "OpenSearch template has no paging parameter",
+            ));
+        }
+        if cinii_start {
+            pairs.push(("start".to_owned(), start_index_val.to_string()));
+        }
+    }
+
     if !pairs.is_empty() {
         let mut qp = url.query_pairs_mut();
         for (k, v) in pairs {
@@ -481,7 +501,7 @@ fn expand_template(
         }
     }
 
-    Ok(url.to_string())
+    Ok((url.to_string(), supports_paging))
 }
 
 fn token_local_name(raw_inner: &str) -> &str {
@@ -604,6 +624,7 @@ fn parse_xml_feed(
     status: u16,
     page: usize,
     limit: usize,
+    index_offset: usize,
 ) -> Result<(Vec<Hit>, Option<String>), FsmError> {
     let doc = parse_xml(body, KIND, status)?;
     let root = doc.root_element();
@@ -622,10 +643,11 @@ fn parse_xml_feed(
     let total_results = descendants_by_local(root, "totalResults")
         .next()
         .and_then(|n| node_text(n).parse::<usize>().ok());
-    let start_index = descendants_by_local(root, "startIndex")
+    let offset = descendants_by_local(root, "startIndex")
         .next()
         .and_then(|n| node_text(n).parse::<usize>().ok())
-        .unwrap_or(1);
+        .map(|start| start.saturating_sub(index_offset))
+        .unwrap_or_else(|| (page - 1) * limit);
 
     let hits = if root_name == "feed" {
         parse_atom_entries(root)
@@ -634,9 +656,7 @@ fn parse_xml_feed(
     };
 
     let next_cursor = total_results.and_then(|total| {
-        let shown = start_index
-            .saturating_sub(1)
-            .saturating_add(hits.len().min(limit));
+        let shown = offset.saturating_add(hits.len().min(limit));
         (shown < total && !hits.is_empty())
             .then(|| page.checked_add(1).map(|p| p.to_string()))
             .flatten()
@@ -918,13 +938,13 @@ mod tests {
             index_offset: 1,
             page_offset: 1,
         };
-        let url = expand_template(&u, "temp", 3, 1, false, None, true, true).unwrap();
+        let (url, _) = expand_template(&u, "temp", 3, 1, false, None, true, true).unwrap();
         assert_eq!(
             url,
             "https://www.ncei.noaa.gov/opensearch?q=temp&num=3&f=atom"
         );
 
-        let url_p2 = expand_template(&u, "temp", 3, 2, true, None, false, true).unwrap();
+        let (url_p2, _) = expand_template(&u, "temp", 3, 2, true, None, false, true).unwrap();
         assert_eq!(
             url_p2,
             "http://www.ncei.noaa.gov/opensearch?q=temp&start=4&num=3&f=atom"

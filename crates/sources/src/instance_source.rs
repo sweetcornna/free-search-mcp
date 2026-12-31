@@ -109,6 +109,7 @@ impl Source for InstanceSource {
         // A1 §D.2 #5: clone instance dialect into SrcCx.
         let mut inst_cx = cx.clone();
         inst_cx.dialect = self.inst.dialect.clone();
+        inst_cx.instance_bucket = Some((self.decl.rate_bucket().to_owned(), self.decl.limits.rps));
 
         let out = self
             .adapter
@@ -146,6 +147,7 @@ impl Source for InstanceSource {
                     }
                     hits.push(h);
                 }
+                cx.set_next_cursor(out.next_cursor);
                 Ok(SrcOutput::Hits(hits))
             }
             ReturnKind::Works => {
@@ -166,6 +168,7 @@ impl Source for InstanceSource {
                     }
                     works.push(w);
                 }
+                cx.set_next_cursor(out.next_cursor);
                 Ok(SrcOutput::Works(works))
             }
             ReturnKind::Records => {
@@ -173,7 +176,7 @@ impl Source for InstanceSource {
                     let synthesized: Vec<Hit> = out
                         .items
                         .iter()
-                        .filter_map(|rec| synthesize_hit(rec, &self.inst.id, default_kind))
+                        .filter_map(|rec| Hit::from_record(rec, &self.inst.id, default_kind))
                         .collect();
                     Some(synthesized)
                 } else {
@@ -222,45 +225,4 @@ fn remap_protocol_source_id(err: FsmError, adapter_kind: &str, inst_id: &str) ->
         },
         other => other,
     }
-}
-
-fn synthesize_hit(rec: &Value, source_id: &str, kind: HitKind) -> Option<Hit> {
-    let obj = rec.as_object()?;
-    let title = obj
-        .get("title")
-        .or_else(|| obj.get("name"))
-        .and_then(Value::as_str)
-        .unwrap_or("")
-        .to_owned();
-    let url = obj
-        .get("url")
-        .and_then(Value::as_str)
-        .unwrap_or("")
-        .to_owned();
-    if title.is_empty() && url.is_empty() {
-        return None;
-    }
-    let snippet = obj
-        .get("snippet")
-        .or_else(|| obj.get("description"))
-        .or_else(|| obj.get("summary"))
-        .and_then(Value::as_str)
-        .unwrap_or("")
-        .to_owned();
-    let date = obj
-        .get("date")
-        .or_else(|| obj.get("publishedDate"))
-        .or_else(|| obj.get("modified"))
-        .and_then(Value::as_str)
-        .filter(|s| !s.is_empty())
-        .map(str::to_owned);
-
-    let mut h = Hit::new(title, url);
-    h.snippet = snippet;
-    h.date = date;
-    h.date_source = h.date.as_ref().map(|_| "api".to_owned());
-    h.source = source_id.to_owned();
-    h.sources = vec![source_id.to_owned()];
-    h.kind = kind;
-    Some(h)
 }

@@ -3,18 +3,17 @@
 //! settlement, lane-specific health strikes, and late background cache merge
 //! (port of `src/search_mcp/aggregator.py` agent lane, ruling R5 Deliverable 3).
 
+use crate::cache::RowWriter;
 use crate::coherence::{is_witness, looks_like_decoy};
-use crate::filters::{self, Filters, HostClass};
-use crate::kernel::{Ctx, Merged, Outcome, Run, to_hits};
+use crate::filters::{Filters, HostClass};
+use crate::kernel::{Ctx, Merged, Outcome, Run, prepare_hits};
 use crate::lead;
 use crate::plan::{Plan, Role, Seat};
-use crate::rank::{Weighting, fuse};
-use fsm_core::dates::extract_date_hint;
+use crate::rank::{Weighting, fuse_buckets};
 use fsm_core::ext::w7::{
     is_builtin_agent_engine, is_builtin_agent_lane_auto, is_lasting_agent_failure,
     scope_agent_lane, strip_agent_lasting_tag,
 };
-use fsm_core::url_canon::{normalize_url, resolve_yahoo_url};
 use fsm_core::{
     AgentLaneReport, Availability, CancellationToken, Config, Freshness, FsmError, Hit, Registry,
     SearchResponse, Source, SrcCx, SrcOutput, StoreApi,
@@ -23,12 +22,10 @@ use fsm_net::EngineHealth;
 use futures::FutureExt;
 use futures::stream::{FuturesUnordered, StreamExt};
 use serde_json::{Map, Value, json};
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 use std::panic::{AssertUnwindSafe, catch_unwind};
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
-use tokio::sync::Mutex as AsyncMutex;
 use tokio::time::Instant;
 
 /// Transient failures bench an agent-lane engine after 2 strikes.
@@ -38,32 +35,17 @@ pub const LANE_UNCONFIRMED_THRESHOLD: u32 = 3;
 /// Lasting failures (usage limit, revoked sign-in, pinned model refused, 403) bench on 1 strike.
 pub const LANE_REFUSED_THRESHOLD: u32 = 1;
 
-/// Shared state on [`crate::SearchService`] tracking row ownership for late cache merges
-/// and any test-registered extra agent engines.
+/// Agent warnings and extra test engines shared by a search service.
+#[derive(Default)]
 pub struct AgentLaneState {
-    next_gen: AtomicU64,
-    row_gens: Mutex<HashMap<String, u64>>,
-    row_locks: Mutex<HashMap<String, Arc<AsyncMutex<()>>>>,
     warned_tokens: Mutex<HashSet<String>>,
     /// Extra `(id, auto_default)` agent engines (for tests).
     extra_engines: Mutex<Vec<(String, bool)>>,
 }
 
-impl Default for AgentLaneState {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
 impl AgentLaneState {
     pub fn new() -> Self {
-        Self {
-            next_gen: AtomicU64::new(1),
-            row_gens: Mutex::new(HashMap::new()),
-            row_locks: Mutex::new(HashMap::new()),
-            warned_tokens: Mutex::new(HashSet::new()),
-            extra_engines: Mutex::new(Vec::new()),
-        }
+        Self::default()
     }
 
     pub fn register_extra_engine(&self, id: impl Into<String>, auto_default: bool) {
@@ -110,30 +92,6 @@ impl AgentLaneState {
             }
         }
         out
-    }
-
-    /// Claim ownership of cache row `key` for this search generation.
-    pub fn claim_row(&self, key: &str) -> u64 {
-        let row_gen = self.next_gen.fetch_add(1, Ordering::SeqCst);
-        if let Ok(mut guard) = self.row_gens.lock() {
-            guard.insert(key.to_owned(), row_gen);
-        }
-        row_gen
-    }
-
-    pub fn owns_row(&self, key: &str, row_gen: u64) -> bool {
-        self.row_gens
-            .lock()
-            .ok()
-            .is_some_and(|g| g.get(key).copied() == Some(row_gen))
-    }
-
-    pub fn row_lock(&self, key: &str) -> Arc<AsyncMutex<()>> {
-        let mut guard = self.row_locks.lock().expect("row_locks mutex");
-        guard
-            .entry(key.to_owned())
-            .or_insert_with(|| Arc::new(AsyncMutex::new(())))
-            .clone()
     }
 
     fn warn_once(&self, token: &str) {
@@ -287,10 +245,20 @@ pub enum LaneResult {
     TimedOut(Duration),
 }
 
-struct InFlightLane {
-    seat: Seat,
+/// Dropping a caller or its late merge must not detach a running request.
+pub struct LateLaneTask {
+    id: String,
     cancel: CancellationToken,
     handle: tokio::task::JoinHandle<(String, LaneResult)>,
+}
+
+impl Drop for LateLaneTask {
+    fn drop(&mut self) {
+        if !self.handle.is_finished() {
+            self.cancel.cancel();
+            self.handle.abort();
+        }
+    }
 }
 
 /// Handle returned by [`spawn_lane`] for concurrent execution alongside keyless `kernel::race`.
@@ -300,7 +268,7 @@ pub struct SpawnedLane {
     pub seated: Vec<String>,
     pub benched: Vec<(String, String)>,
     pub max_timeout: Duration,
-    tasks: Vec<InFlightLane>,
+    tasks: Vec<LateLaneTask>,
 }
 
 /// Owned query parameters needed by spawned lane tasks (and late background cache merge).
@@ -322,14 +290,10 @@ pub struct LaneCtx {
 
 impl LaneCtx {
     pub fn from_ctx(ctx: &Ctx<'_>, cfg: Arc<Config>) -> Self {
-        let per_source = ctx
-            .limit
-            .max(cfg.max_results_per_engine as usize)
-            .clamp(1, crate::kernel::MAX_LIMIT);
         Self {
             query: ctx.query.to_owned(),
             limit: ctx.limit,
-            per_source,
+            per_source: ctx.per_source(),
             cfg,
             lang: ctx.lang.clone(),
             freshness: ctx.freshness,
@@ -343,33 +307,14 @@ impl LaneCtx {
     }
 
     fn prepare(&self, seat: &Seat, out: SrcOutput) -> (Vec<Hit>, usize, bool) {
-        let mut clean = Vec::new();
-        for mut h in to_hits(out, &seat.id) {
-            let Some(url) = resolve_yahoo_url(&h.url) else {
-                continue;
-            };
-            h.url = normalize_url(&url);
-            if h.url.is_empty() {
-                continue;
-            }
-            if h.source.is_empty() {
-                h.source = seat.id.clone();
-            }
-            if h.sources.is_empty() {
-                h.sources = vec![seat.id.clone()];
-            }
-            if h.date.as_deref().is_none_or(|d| d.trim().is_empty())
-                && let Some(hint) = extract_date_hint(&h.snippet, self.today)
-                    .or_else(|| extract_date_hint(&h.title, self.today))
-            {
-                h.date = Some(hint);
-                h.date_source = Some("snippet".to_owned());
-            }
-            clean.push(h);
-        }
-        let raw = clean.len();
-        let (mut kept, _) = filters::apply(clean, &self.filters, self.host_class, self.today);
-        kept.truncate(self.per_source);
+        let (kept, raw, _) = prepare_hits(
+            seat,
+            out,
+            &self.filters,
+            self.host_class,
+            self.today,
+            self.per_source,
+        );
         let suspect = self.coherence && looks_like_decoy(&self.query, &kept);
         (kept, raw, suspect)
     }
@@ -425,8 +370,8 @@ pub fn spawn_lane(lane_plan: LanePlan, lctx: &LaneCtx) -> SpawnedLane {
             (id, result)
         });
 
-        tasks.push(InFlightLane {
-            seat,
+        tasks.push(LateLaneTask {
+            id: seat.id,
             cancel,
             handle,
         });
@@ -442,13 +387,6 @@ pub fn spawn_lane(lane_plan: LanePlan, lctx: &LaneCtx) -> SpawnedLane {
     }
 }
 
-/// A still-running agent-lane engine task handed off for late background cache merge.
-pub type LateLaneTask = (
-    String,
-    CancellationToken,
-    tokio::task::JoinHandle<(String, LaneResult)>,
-);
-
 /// Output of settling the agent lane after keyless search finishes.
 pub struct LaneSettlement {
     pub report: Option<AgentLaneReport>,
@@ -457,8 +395,8 @@ pub struct LaneSettlement {
     /// All seated lane engines that settled in time and were not rate-limited
     /// (matches Python `aggregator.py::asked`).
     pub settled_engines: Vec<String>,
-    /// True when a transient failure or pending lane engine should cap cache TTL to 1 hour.
-    pub lane_missing: bool,
+    /// Transient failures cap the TTL even after pending engines settle.
+    pub transient_failure: bool,
     pub extra_note: Option<String>,
     /// Remaining pending tasks (non-empty only when cacheable and tasks are still running).
     pub late_tasks: Vec<LateLaneTask>,
@@ -487,10 +425,10 @@ pub async fn await_and_settle(
     if spawned.nominal.is_empty() {
         return LaneSettlement {
             report: None,
-            merged_results: keyless_merged.results.clone(),
+            merged_results: Vec::new(),
             engines_added: Vec::new(),
             settled_engines: Vec::new(),
-            lane_missing: false,
+            transient_failure: false,
             extra_note: None,
             late_tasks: Vec::new(),
             settled_buckets: Vec::new(),
@@ -500,7 +438,7 @@ pub async fn await_and_settle(
 
     if spawned.tasks.is_empty() {
         // Every configured signed-in agent engine was benched.
-        let lane_missing = spawned
+        let transient_failure = spawned
             .benched
             .iter()
             .any(|(_, reason)| is_passing_bench(reason));
@@ -518,10 +456,10 @@ pub async fn await_and_settle(
         report.hint = hint.clone();
         return LaneSettlement {
             report: Some(report),
-            merged_results: keyless_merged.results.clone(),
+            merged_results: Vec::new(),
             engines_added: Vec::new(),
             settled_engines: Vec::new(),
-            lane_missing,
+            transient_failure,
             extra_note: hint,
             late_tasks: Vec::new(),
             settled_buckets: Vec::new(),
@@ -544,15 +482,15 @@ pub async fn await_and_settle(
     let mut wait_until = (spawned.started + initial_window).min(budget_deadline);
 
     // Collect results from tasks that finish before wait_until.
-    let mut remaining: Vec<InFlightLane> = spawned.tasks;
+    let mut remaining = spawned.tasks;
     let mut settled: Vec<(String, LaneResult)> = Vec::new();
 
     // First drain anything that ALREADY completed while keyless was racing.
     let mut idx = 0;
     while idx < remaining.len() {
         if remaining[idx].handle.is_finished() {
-            let task = remaining.remove(idx);
-            if let Ok(res) = task.handle.await {
+            let mut task = remaining.remove(idx);
+            if let Ok(res) = (&mut task.handle).await {
                 if !keyless_has_results && is_lane_witness(&lctx.query, &res.1) {
                     wait_until = wait_until.min(spawned.started + lane_wait);
                 }
@@ -594,28 +532,28 @@ pub async fn await_and_settle(
         }
     }
 
-    let pending_ids: Vec<String> = remaining.iter().map(|t| t.seat.id.clone()).collect();
-    let late_tasks = if cacheable {
-        remaining
-            .into_iter()
-            .map(|t| (t.seat.id, t.cancel, t.handle))
-            .collect()
-    } else {
-        // Non-cacheable searches cancel pending lane engines cleanly on return.
-        for t in remaining {
-            t.cancel.cancel();
-            t.handle.abort();
-        }
-        Vec::new()
-    };
+    let pending_ids: Vec<String> = remaining.iter().map(|t| t.id.clone()).collect();
+    if !cacheable || caller_cancel.is_cancelled() {
+        remaining.clear();
+    }
 
-    let keyless_buckets = extract_keyless_buckets(keyless_run, keyless_merged);
-    let outcome =
-        settle_and_merge_buckets(&lctx.query, &keyless_buckets, settled, lctx, breaker, store)
-            .await;
+    let keyless_buckets: Vec<_> = keyless_run
+        .lanes
+        .iter()
+        .filter_map(|lane| {
+            if let Outcome::Answered { hits, .. } = &lane.outcome
+                && !hits.is_empty()
+                && !keyless_merged.off_topic.contains(&lane.seat.id)
+            {
+                Some((lane.seat.id.as_str(), hits.as_slice()))
+            } else {
+                None
+            }
+        })
+        .collect();
+    let outcome = settle_and_merge_buckets(&keyless_buckets, settled, lctx, breaker, store).await;
 
-    let lane_missing = outcome.transient_failure
-        || !pending_ids.is_empty()
+    let transient_failure = outcome.transient_failure
         || spawned
             .benched
             .iter()
@@ -661,22 +599,21 @@ pub async fn await_and_settle(
         merged_results: outcome.merged_results,
         engines_added: outcome.answered,
         settled_engines: outcome.settled_engines,
-        lane_missing,
+        transient_failure,
         extra_note: hint,
-        late_tasks,
+        late_tasks: remaining,
         settled_buckets: outcome.kept_lane_buckets,
         max_timeout: spawned.max_timeout,
     }
 }
 
 /// Spawn a background task to collect late pending lane engines and merge them into
-/// the cached `SearchResponse`, respecting row ownership (`row_gen`) and `late_ceiling`.
+/// the cached `SearchResponse`, respecting row ownership and `late_ceiling`.
 #[allow(clippy::too_many_arguments)]
-pub fn spawn_late_merge(
-    key: String,
-    row_gen: u64,
+pub(crate) fn spawn_late_merge(
+    writer: RowWriter,
     full_ttl: u64,
-    started: Instant,
+    retrieved: Instant,
     base_resp: SearchResponse,
     keyless_buckets: Vec<(String, Vec<Hit>)>,
     already_settled_lane_buckets: Vec<(String, Vec<Hit>)>,
@@ -685,7 +622,6 @@ pub fn spawn_late_merge(
     lctx: LaneCtx,
     breaker: Arc<EngineHealth>,
     store: Arc<dyn StoreApi>,
-    state: Arc<AgentLaneState>,
 ) {
     if late_tasks.is_empty() || full_ttl == 0 {
         return;
@@ -699,64 +635,35 @@ pub fn spawn_late_merge(
         let deadline = Instant::now() + late_ceiling;
         let mut collected: Vec<(String, LaneResult)> = Vec::new();
         let mut futs = FuturesUnordered::new();
-        let cancels: Vec<CancellationToken> =
-            late_tasks.iter().map(|(_, c, _)| c.clone()).collect();
-
-        for (id, _, handle) in late_tasks {
+        for mut task in late_tasks {
             futs.push(async move {
-                match handle.await {
+                match (&mut task.handle).await {
                     Ok(res) => res,
                     Err(_) => (
-                        id,
+                        task.id.clone(),
                         LaneResult::Failed(FsmError::internal("agent_lane", "late task aborted")),
                     ),
                 }
             });
         }
 
-        loop {
-            let rem = deadline.saturating_duration_since(Instant::now());
-            if rem.is_zero() {
-                for c in &cancels {
-                    c.cancel();
-                }
-                break;
-            }
-            match tokio::time::timeout(rem, futs.next()).await {
-                Ok(Some(res)) => collected.push(res),
-                Ok(None) => break,
-                Err(_) => {
-                    for c in &cancels {
-                        c.cancel();
-                    }
-                    break;
-                }
-            }
+        while let Ok(Some(res)) = tokio::time::timeout_at(deadline, futs.next()).await {
+            collected.push(res);
         }
+        drop(futs);
 
-        if collected.is_empty() {
+        if collected.is_empty() || writer.superseded().await {
             return;
         }
 
-        let lock = state.row_lock(&key);
-        let _guard = lock.lock().await;
-        if !state.owns_row(&key, row_gen) {
-            // A newer search refreshed this cache key — never overwrite it!
-            return;
-        }
+        let combined_base: Vec<_> = keyless_buckets
+            .iter()
+            .chain(&already_settled_lane_buckets)
+            .map(|(id, hits)| (id.as_str(), hits.as_slice()))
+            .collect();
 
-        let mut combined_base = keyless_buckets;
-        combined_base.extend(already_settled_lane_buckets);
-
-        let settled = settle_and_merge_buckets(
-            &lctx.query,
-            &combined_base,
-            collected,
-            &lctx,
-            &breaker,
-            &store,
-        )
-        .await;
+        let settled =
+            settle_and_merge_buckets(&combined_base, collected, &lctx, &breaker, &store).await;
 
         let mut updated = base_resp;
         if !settled.merged_results.is_empty() {
@@ -791,16 +698,17 @@ pub fn spawn_late_merge(
             updated.notes.push(h.clone());
         }
 
-        // Preserve remaining TTL relative to original start; if no transient failure, lift 1h cap to full TTL.
-        let elapsed_s = started.elapsed().as_secs();
+        // The first response and its late updates have the same retrieval time.
+        let elapsed_s = retrieved.elapsed().as_secs();
         let target_ttl = if settled.transient_failure {
             full_ttl.min(crate::cache::DEGRADED_TTL_S)
         } else {
             full_ttl
         };
-        let remaining_ttl = target_ttl.saturating_sub(elapsed_s).max(1);
-        if !updated.results.is_empty()
-            && let Err(e) = store.search_cache_put(&key, &updated, remaining_ttl).await
+        let remaining_ttl = target_ttl.saturating_sub(elapsed_s);
+        if remaining_ttl > 0
+            && !updated.results.is_empty()
+            && let Err(e) = writer.put(store.as_ref(), &updated, remaining_ttl).await
         {
             tracing::debug!(error = %e, "late agent-lane cache merge write failed");
         }
@@ -811,17 +719,15 @@ fn is_lane_witness(query: &str, res: &LaneResult) -> bool {
     matches!(res, LaneResult::Answered { hits, suspect: false, .. } if !hits.is_empty() && is_witness(query, hits))
 }
 
-/// Extract usable keyless buckets from a completed keyless `Run` + `Merged`.
-pub fn extract_keyless_buckets(run: &Run, merged: &Merged) -> Vec<(String, Vec<Hit>)> {
+/// Move the original buckets into the background only if there is a late task.
+pub(crate) fn into_keyless_buckets(run: Run, off_topic: &[String]) -> Vec<(String, Vec<Hit>)> {
     let mut out = Vec::new();
-    for lane in &run.lanes {
-        if merged.off_topic.contains(&lane.seat.id) {
-            continue;
-        }
-        if let Outcome::Answered { hits, .. } = &lane.outcome
+    for lane in run.lanes {
+        if let Outcome::Answered { hits, .. } = lane.outcome
             && !hits.is_empty()
+            && !off_topic.contains(&lane.seat.id)
         {
-            out.push((lane.seat.id.clone(), hits.clone()));
+            out.push((lane.seat.id, hits));
         }
     }
     out
@@ -837,25 +743,16 @@ struct SettleOutcome {
 }
 
 async fn settle_and_merge_buckets(
-    query: &str,
-    keyless_buckets: &[(String, Vec<Hit>)],
+    keyless_buckets: &[(&str, &[Hit])],
     settled: Vec<(String, LaneResult)>,
     lctx: &LaneCtx,
     breaker: &Arc<EngineHealth>,
     store: &Arc<dyn StoreApi>,
 ) -> SettleOutcome {
-    let mut has_witness = keyless_buckets
-        .iter()
-        .any(|(_, hits)| is_witness(query, hits));
-
-    for (_, res) in &settled {
-        if is_lane_witness(query, res) {
-            has_witness = true;
-            break;
-        }
-    }
-
-    let keyless_nonempty = keyless_buckets.iter().any(|(_, h)| !h.is_empty());
+    let suppress_suspects = !keyless_buckets.is_empty()
+        || settled
+            .iter()
+            .any(|(_, res)| is_lane_witness(&lctx.query, res));
     let mut kept_lane_buckets: Vec<(String, Vec<Hit>)> = Vec::new();
     let mut answered = Vec::new();
     let mut settled_engines = Vec::new();
@@ -868,28 +765,22 @@ async fn settle_and_merge_buckets(
             settled_engines.push(id.clone());
         }
         match res {
-            LaneResult::Answered { hits, raw, suspect } => {
+            LaneResult::Answered { hits, suspect, .. } => {
                 if hits.is_empty() {
-                    if raw == 0 && lctx.cfg.health_enabled {
-                        // Empty lane response does not crash search; record nothing unless persistent.
-                    }
                     continue;
                 }
-                if suspect {
-                    // `_settle_lane_suspects`:
-                    // Serve a doubted lane bucket ONLY when it is all there is (no witness AND no keyless results).
-                    if has_witness || keyless_nonempty {
-                        if lctx.cfg.health_enabled
-                            && let Some(row) = breaker.record_failure(
-                                &id,
-                                "lane_unconfirmed",
-                                Some(LANE_UNCONFIRMED_THRESHOLD),
-                            )
-                        {
-                            let _ = store.health_save(&row).await;
-                        }
-                        continue;
+                // Keep a suspect bucket only when there is no alternative.
+                if suspect && suppress_suspects {
+                    if lctx.cfg.health_enabled
+                        && let Some(row) = breaker.record_failure(
+                            &id,
+                            "lane_unconfirmed",
+                            Some(LANE_UNCONFIRMED_THRESHOLD),
+                        )
+                    {
+                        let _ = store.health_save(&row).await;
                     }
+                    continue;
                 }
                 if lctx.cfg.health_enabled
                     && let Some(row) = breaker.record_success(&id)
@@ -912,7 +803,7 @@ async fn settle_and_merge_buckets(
                     {
                         let _ = store.health_save(&row).await;
                     }
-                    // Lasting refusal does NOT mark `lane_missing` (don't shorten cache TTL).
+                    // A lasting refusal does not shorten the cache TTL.
                 } else {
                     transient_failure = true;
                     let reason = match &err {
@@ -940,9 +831,18 @@ async fn settle_and_merge_buckets(
         }
     }
 
-    let mut all_buckets: Vec<(String, Vec<Hit>)> = keyless_buckets.to_vec();
-    all_buckets.extend(kept_lane_buckets.clone());
-    let merged_results = fuse(&all_buckets, &lctx.weighting, lctx.limit);
+    let merged_results = if kept_lane_buckets.is_empty() {
+        Vec::new() // Keep the existing ranking.
+    } else {
+        let lane_buckets = kept_lane_buckets
+            .iter()
+            .map(|(id, hits)| (id.as_str(), hits.as_slice()));
+        fuse_buckets(
+            keyless_buckets.iter().copied().chain(lane_buckets),
+            &lctx.weighting,
+            lctx.limit,
+        )
+    };
 
     SettleOutcome {
         merged_results,

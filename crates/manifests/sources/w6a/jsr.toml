@@ -1,0 +1,44 @@
+id = "jsr"
+name = "JSR JavaScript Registry"
+summary = "TypeScript and JavaScript packages for Deno, Node.js, Bun, browsers and workers, with version and compatibility metadata."
+aliases = ["jsr.io", "deno packages", "jsr packages", "JSR 软件包"]
+home_url = "https://jsr.io/"
+tier = 1
+scopes = ["code"]
+caps = ["search"]
+transport = "plain"
+pool_role = "scope_only"
+limits = { rps = 2.0, burst = 4, concurrency = 2, timeout_ms = 6000, cache_ttl_s = 21600, host_bucket = "api.jsr.io" }
+
+[op.search]
+summary = "Discover scoped JSR packages and their runtime compatibility."
+method = "GET"
+url = "https://api.jsr.io/packages"
+headers = { Accept = "application/json" }
+response = "json"
+returns = "records"
+probe = { params = { query = "dotenv", limit = 3 }, min_results = 2, fixture = "fixtures/w6a/jsr/search/default.json" }
+examples = ['source.call("jsr.search", { query: "dotenv", limit: 3 })']
+
+[op.search.params]
+query = { type = "string", required = true, doc = "Package name or scoped identifier" }
+limit = { type = "int", default = 10, min = 1, max = 50, doc = "Maximum results to return" }
+page = { type = "int", min = 1, doc = "One-based results page" }
+
+[op.search.map]
+items = '''.items[] | select(.scope and .name and .latestVersion) |
+  ("@" + .scope + "/" + .name) as $id | {
+    name: $id,
+    description: (.description // "" | collapse_ws),
+    version: .latestVersion,
+    runtimeCompat, isArchived,
+    updated: (.updatedAt | parse_date),
+    url: ("https://jsr.io/" + $id)
+  }'''
+hit = '''{
+  title: (.name + " " + .version),
+  url,
+  snippet: ((if .isArchived then "Archived · " else "" end) + .description)[0:280],
+  date: .updated,
+  dateSource: "api"
+}'''

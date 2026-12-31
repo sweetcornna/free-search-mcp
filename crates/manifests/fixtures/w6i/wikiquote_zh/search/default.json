@@ -1,0 +1,33 @@
+{
+  "version": 1,
+  "source": "wikiquote_zh",
+  "op": "search",
+  "recordedAt": "2026-12-31T09:21:50Z",
+  "exchanges": [
+    {
+      "request": {
+        "method": "GET",
+        "url": "https://zh.wikiquote.org/w/api.php?action=query&list=search&srsearch=%E9%B2%81%E8%BF%85&srlimit=2&format=json",
+        "headersSubset": {
+          "accept": "application/json"
+        },
+        "bodySha256": null
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "cache-control",
+            "private, must-revalidate, max-age=0"
+          ],
+          [
+            "content-type",
+            "application/json; charset=utf-8"
+          ]
+        ],
+        "bodyText": "{\"batchcomplete\":\"\",\"continue\":{\"sroffset\":2,\"continue\":\"-||\"},\"query\":{\"searchinfo\":{\"totalhits\":90},\"search\":[{\"ns\":0,\"title\":\"鲁迅\",\"pageid\":378,\"size\":113128,\"wordcount\":19759,\"snippet\":\"<span class=\\\"searchmatch\\\">魯迅</span>（1881年9月25日—1936年10月19日），原名周樟壽，后改名周樹人，笔名<span class=\\\"searchmatch\\\">魯迅</span>，浙江紹興人，中国近代作家、批评家、思想家、设计师、社会活动家与革命者，新文化运动的重要参与者，中国现代文学的奠定人之一，被誉为“二十世纪东亚文化地图上占最大领土的作家”。 寄意寒星荃不察，我以我血荐轩辕。 ——《自题小像》（1903年）\",\"timestamp\":\"2026-10-27T13:33:09Z\"},{\"ns\":0,\"title\":\"对鲁迅的评价\",\"pageid\":29934,\"size\":24590,\"wordcount\":4336,\"snippet\":\"本页面为评价<span class=\\\"searchmatch\\\">鲁迅</span>的相关语录合集。 <span class=\\\"searchmatch\\\">鲁迅</span>先生是真正的知识分子。什么是知识分子？他首先要有知识；其次，他是‘分子’，有独立性。否则，‘分子’不独立，知识也会变质。 —— 王瑶（1986年） <span class=\\\"searchmatch\\\">鲁迅</span>在中国的价值，据我看要算是中国的第一等圣人。孔夫子是封建社会的圣人，<span class=\\\"searchmatch\\\">鲁迅</span>则是现代中国的圣人。 —— 毛泽东《论<span class=\\\"searchmatch\\\">鲁迅</span>》（1937年）\",\"timestamp\":\"2026-07-03T15:52:23Z\"}]}}",
+        "bodyB64": null
+      }
+    }
+  ]
+}

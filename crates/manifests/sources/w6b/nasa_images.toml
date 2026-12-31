@@ -1,0 +1,50 @@
+id = "nasa_images"
+name = "NASA Image and Video Library — Images"
+summary = "NASA mission photographs and space imagery with credits, NASA identifiers, creation dates and image asset links."
+aliases = ["nasa image library", "images.nasa.gov", "nasa photos", "美国宇航局图片", "太空影像"]
+home_url = "https://images.nasa.gov/"
+tier = 2
+scopes = ["media", "gov"]
+caps = ["search"]
+transport = "plain"
+pool_role = "scope_only"
+limits = { rps = 1.0, burst = 2, concurrency = 2, timeout_ms = 8000, cache_ttl_s = 43200 }
+
+[op.search]
+summary = "Search NASA images by mission, astronomical object, person or event."
+method = "GET"
+url = "https://images-api.nasa.gov/search"
+headers = { Accept = "application/json" }
+const_query = { media_type = "image" }
+response = "json"
+returns = "records"
+examples = ['source.call("nasa_images.search", { query: "moon", limit: 2 })']
+probe = { params = { query = "moon", limit = 2 }, min_results = 1, fixture = "fixtures/w6b/nasa_images/search/default.json" }
+
+[op.search.params]
+query = { type = "string", required = true, to = "q", doc = "Mission, astronomical object or image search term" }
+limit = { type = "int", default = 10, min = 1, max = 50, to = "page_size", doc = "Maximum images per page" }
+page = { type = "int", min = 1, doc = "One-based page number" }
+
+[op.search.map]
+total = ".collection.metadata.total_hits"
+items = '''(.collection.items // [])[] | .data[0] as $image
+| select($image.nasa_id and ($image.title | first_str))
+| {
+  id: $image.nasa_id,
+  title: ($image.title | strip_tags),
+  description: ([$image.description, $image.description_508] | first_str | strip_tags),
+  center: $image.center,
+  credit: ([$image.photographer, $image.secondary_creator] | first_str),
+  date: ($image.date_created | parse_date),
+  assetUrl: .href,
+  imageUrl: ([(.links // [])[] | select(.rel == "canonical") | .href] | first_str),
+  url: ("https://images.nasa.gov/details/" + ($image.nasa_id | @uri))
+}'''
+hit = '''{
+  title: .title,
+  url: .url,
+  snippet: ([.center, .credit, (if .description != .title then (.description // "")[:300] else null end)] | map(first_str // empty) | join(" · ")),
+  date: .date,
+  dateSource: "api"
+}'''

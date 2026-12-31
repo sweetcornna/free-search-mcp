@@ -13,6 +13,7 @@ use fsm_core::{
     ResearchBrief, RetractionNotice, ScholarlyWork, SearchResponse, StructuredMeta, VenueProfile,
     WorkIds, WorkResult,
 };
+use serde::Deserialize;
 use serde_json::{Map, Value};
 use std::collections::{HashMap, HashSet};
 
@@ -71,60 +72,59 @@ pub fn render(kind: RenderKind, value: &Value, opts: &RenderOpts) -> String {
         return String::new();
     }
     let rendered = match kind {
-        RenderKind::SearchResponse => serde_json::from_value::<SearchResponse>(value.clone())
+        RenderKind::SearchResponse => SearchResponse::deserialize(value)
             .ok()
             .map(|v| render_search_response(&v, opts)),
-        RenderKind::PageResult => serde_json::from_value::<PageResult>(value.clone())
+        RenderKind::PageResult => PageResult::deserialize(value)
             .ok()
             .map(|v| render_page_result(&v, opts)),
         RenderKind::PageList => {
-            decode_list::<PageResult>(value, true).map(|v| render_page_list(&v, opts))
+            decode_list::<PageResult>(value).map(|v| render_page_list(&v, opts))
         }
-        RenderKind::DocSlice => serde_json::from_value::<DocSlice>(value.clone())
+        RenderKind::DocSlice => DocSlice::deserialize(value)
             .ok()
             .map(|v| render_doc_slice(&v, opts)),
-        RenderKind::FulltextResult => serde_json::from_value::<FulltextResult>(value.clone())
+        RenderKind::FulltextResult => FulltextResult::deserialize(value)
             .ok()
             .map(|v| render_fulltext(&v, opts)),
-        RenderKind::WorkResult => serde_json::from_value::<WorkResult>(value.clone())
+        RenderKind::WorkResult => WorkResult::deserialize(value)
             .ok()
             .map(|v| render_work_result(&v, opts)),
         RenderKind::WorkList => {
-            decode_list::<ScholarlyWork>(value, true).map(|v| render_work_list(&v, opts))
+            decode_list::<ScholarlyWork>(value).map(|v| render_work_list(&v, opts))
         }
-        RenderKind::ResearchBrief => serde_json::from_value::<ResearchBrief>(value.clone())
+        RenderKind::ResearchBrief => ResearchBrief::deserialize(value)
             .ok()
             .map(|v| render_research_brief(&v, opts)),
-        RenderKind::CitationGraph => serde_json::from_value::<CitationGraph>(value.clone())
+        RenderKind::CitationGraph => CitationGraph::deserialize(value)
             .ok()
             .map(|v| render_citation_graph(&v, opts)),
         RenderKind::CatalogList => {
-            decode_list::<CatalogHit>(value, true).map(|v| render_catalog_list(&v, opts))
+            decode_list::<CatalogHit>(value).map(|v| render_catalog_list(&v, opts))
         }
-        RenderKind::InlineImage => serde_json::from_value::<InlineImageMeta>(value.clone())
+        RenderKind::CacheList => {
+            decode_list::<CacheHit>(value).map(|v| render_cache_hits(&v, opts))
+        }
+        RenderKind::InlineImage => InlineImageMeta::deserialize(value)
             .ok()
             .map(|v| render_inline_image(&v, opts)),
-        RenderKind::AskResponse => serde_json::from_value::<AskResponse>(value.clone())
+        RenderKind::AskResponse => AskResponse::deserialize(value)
             .ok()
             .map(|v| render_ask_response(&v, opts)),
         _ => None,
     };
 
     match rendered {
+        Some(md) if opts.max_tokens == usize::MAX || estimate_tokens(&md) <= opts.max_tokens => md,
         Some(md) => cap_to_tokens(&md, opts.max_tokens),
         None => render_json(value, opts),
     }
 }
 
-fn decode_list<T: serde::de::DeserializeOwned>(
-    value: &Value,
-    allow_single: bool,
-) -> Option<Vec<T>> {
+fn decode_list<T: serde::de::DeserializeOwned>(value: &Value) -> Option<Vec<T>> {
     match value {
-        Value::Array(_) => serde_json::from_value::<Vec<T>>(value.clone()).ok(),
-        Value::Object(_) if allow_single => serde_json::from_value::<T>(value.clone())
-            .ok()
-            .map(|x| vec![x]),
+        Value::Array(_) => Vec::<T>::deserialize(value).ok(),
+        Value::Object(_) => T::deserialize(value).ok().map(|x| vec![x]),
         _ => None,
     }
 }
@@ -724,74 +724,23 @@ fn render_page_list(pages: &[PageResult], opts: &RenderOpts) -> String {
     if pages.len() == 1 {
         return render_page_result(&pages[0], opts);
     }
-    let top_header = format!("# Fetched pages ({})\n\n", pages.len());
-    let headers: Vec<String> = pages.iter().map(|p| format_page_header(p, "##")).collect();
-    let bodies: Vec<String> = pages.iter().map(|p| sanitize_block(&p.content)).collect();
+    let header = format!("# Fetched pages ({})\n\n", pages.len());
+    render_pages(header, pages, "##", opts.max_tokens)
+}
 
-    // Check if everything fits unmodified.
-    let full_sections: Vec<String> = headers
+fn render_pages(header: String, pages: &[PageResult], heading: &str, max_tokens: usize) -> String {
+    let sections = pages
         .iter()
-        .zip(&bodies)
-        .map(|(h, b)| {
-            if b.is_empty() {
-                format!("{h}\n\n---\n\n")
-            } else {
-                format!("{h}\n\n{b}\n\n---\n\n")
+        .map(|page| {
+            let mut title = format_page_header(page, heading);
+            let body = sanitize_block(&page.content);
+            if !body.is_empty() {
+                title.push_str("\n\n");
             }
+            (title, body)
         })
         .collect();
-    let full_total = estimate_tokens(&top_header)
-        + full_sections
-            .iter()
-            .map(|s| estimate_tokens(s))
-            .sum::<usize>();
-    if full_total <= opts.max_tokens {
-        let mut out = top_header;
-        for s in full_sections {
-            out.push_str(&s);
-        }
-        return out.trim_end_matches("\n---\n\n").to_owned() + "\n";
-    }
-
-    // Water-fill body budgets across all pages so short pages stay intact and every page
-    // retains its title, URL, byline, and opening content.
-    let headers_cost: usize = estimate_tokens(&top_header)
-        + headers
-            .iter()
-            .map(|h| estimate_tokens(h) + 6)
-            .sum::<usize>();
-    if headers_cost + pages.len() * 16 <= opts.max_tokens {
-        let avail = opts.max_tokens.saturating_sub(headers_cost);
-        let body_costs: Vec<usize> = bodies.iter().map(|b| estimate_tokens(b)).collect();
-        let caps = water_fill_budgets(&body_costs, avail);
-        let mut out = top_header;
-        for (idx, ((h, b), cap)) in headers.iter().zip(&bodies).zip(caps).enumerate() {
-            if idx > 0 {
-                out.push_str("\n---\n\n");
-            }
-            out.push_str(h);
-            if !b.is_empty() && cap > 0 {
-                out.push_str("\n\n");
-                out.push_str(&cap_to_tokens(b, cap));
-            }
-            out.push('\n');
-        }
-        return out;
-    }
-
-    // Even headers alone exceed the budget: keep leading pages with small body slices.
-    let compact: Vec<String> = headers
-        .iter()
-        .zip(&bodies)
-        .map(|(h, b)| {
-            if b.is_empty() {
-                format!("{h}\n\n")
-            } else {
-                format!("{h}\n\n{}\n\n", cap_to_tokens(b, 60))
-            }
-        })
-        .collect();
-    pack_list_sections(&top_header, &compact, "", "pages", opts.max_tokens)
+    render_source_sections(header, sections, "\n\n---\n\n", "pages", max_tokens)
 }
 
 // ===========================================================================
@@ -808,6 +757,14 @@ fn render_doc_slice(doc: &DocSlice, opts: &RenderOpts) -> String {
         .filter(|s| !s.is_empty());
 
     let mut parts = vec![format!("{fmt}: {source}")];
+    if let Some(url) = doc
+        .final_url
+        .as_deref()
+        .map(sanitize_url)
+        .filter(|s| !s.is_empty() && s != &source)
+    {
+        parts.push(format!("resolved to <{url}>"));
+    }
     if let Some(pages) = doc.pages {
         parts.push(format!("{pages} page{}", if pages == 1 { "" } else { "s" }));
     }
@@ -1384,8 +1341,11 @@ fn render_research_brief(brief: &ResearchBrief, opts: &RenderOpts) -> String {
 
     // Sources section (`formatting.py::render_research` parity)
     head.push("## Sources".to_owned());
-    let pages_by_url: HashMap<&str, &PageResult> =
-        brief.pages.iter().map(|p| (p.url.as_str(), p)).collect();
+    let pages_by_url: HashMap<&str, &PageResult> = brief
+        .pages
+        .iter()
+        .map(|p| (p.original_url.as_deref().unwrap_or(&p.url), p))
+        .collect();
 
     if brief.search.results.is_empty() {
         head.push("_(none: the search returned nothing to read)_".to_owned());
@@ -1461,36 +1421,9 @@ fn render_research_brief(brief: &ResearchBrief, opts: &RenderOpts) -> String {
         return cap_to_tokens(&sources_block, opts.max_tokens);
     }
 
-    let doc_headers: Vec<String> = brief
-        .pages
-        .iter()
-        .map(|p| format_page_header(p, "###"))
-        .collect();
-    let doc_bodies: Vec<String> = brief
-        .pages
-        .iter()
-        .map(|p| sanitize_block(&p.content))
-        .collect();
-
-    let headers_cost: usize = doc_headers.iter().map(|h| estimate_tokens(h) + 6).sum();
-    let avail_for_bodies = remaining.saturating_sub(headers_cost);
-    let body_costs: Vec<usize> = doc_bodies.iter().map(|b| estimate_tokens(b)).collect();
-    let caps = water_fill_budgets(&body_costs, avail_for_bodies);
-
-    let mut out = sources_block;
-    out.push_str(docs_header);
-    for (idx, ((h, b), cap)) in doc_headers.iter().zip(&doc_bodies).zip(caps).enumerate() {
-        if idx > 0 {
-            out.push_str("\n---\n\n");
-        }
-        out.push_str(h);
-        if !b.is_empty() && cap > 0 {
-            out.push_str("\n\n");
-            out.push_str(&cap_to_tokens(b, cap));
-        }
-        out.push('\n');
-    }
-    out
+    let mut header = sources_block;
+    header.push_str(docs_header);
+    render_pages(header, &brief.pages, "###", opts.max_tokens)
 }
 
 // ===========================================================================
@@ -1868,7 +1801,7 @@ fn render_ask_response(resp: &AskResponse, opts: &RenderOpts) -> String {
         meta.push(ret);
     }
     if resp.partial {
-        meta.push("partial (timeout)".to_owned());
+        meta.push("partial".to_owned());
     }
 
     let mut out = format!("# {q}\n_{}_\n\n", meta.join(" · "));
@@ -2016,6 +1949,58 @@ fn build_ask_footer(resp: &AskResponse) -> String {
 // Shared helpers: list packing & water-filling
 // ===========================================================================
 
+/// Reserve every source's identity before sharing space among its contents.
+/// The unbounded pass used for overflow detection only assembles the strings.
+fn render_source_sections(
+    mut header: String,
+    mut sections: Vec<(String, String)>,
+    separator: &str,
+    noun: &str,
+    max_tokens: usize,
+) -> String {
+    if max_tokens != usize::MAX {
+        let headers = estimate_tokens(&header)
+            + sections
+                .iter()
+                .map(|(h, _)| estimate_tokens(h))
+                .sum::<usize>();
+        let fixed = headers + estimate_tokens(separator) * sections.len().saturating_sub(1) + 1;
+        if fixed > max_tokens {
+            let compact: Vec<_> = sections
+                .into_iter()
+                .map(|(h, b)| format!("{h}{}\n\n", cap_to_tokens(&b, 60)))
+                .collect();
+            return pack_list_sections(&header, &compact, "", noun, max_tokens);
+        }
+        let costs: Vec<_> = sections.iter().map(|(_, b)| estimate_tokens(b)).collect();
+        let mut available = max_tokens - fixed;
+        if costs.iter().sum::<usize>() > available && noun == "pages" {
+            // Preserve the existing per-page allowance for Markdown breaks
+            // in clipped batches and research briefs. Keep full pages intact.
+            let page_cost = sections
+                .iter()
+                .map(|(h, _)| estimate_tokens(h.trim_end_matches('\n')) + 6)
+                .sum::<usize>();
+            available = max_tokens.saturating_sub(estimate_tokens(&header) + page_cost);
+        }
+        let caps = water_fill_budgets(&costs, available);
+        for ((_, body), (cost, cap)) in sections.iter_mut().zip(costs.into_iter().zip(caps)) {
+            if cost > cap {
+                *body = cap_to_tokens(body, cap);
+            }
+        }
+    }
+    for (i, (title, body)) in sections.into_iter().enumerate() {
+        if i > 0 {
+            header.push_str(separator);
+        }
+        header.push_str(&title);
+        header.push_str(&body);
+    }
+    header.push('\n');
+    header
+}
+
 /// Pack as many leading list items as fit in `max_tokens` alongside `header` and `footer`,
 /// appending an explicit truncation notice when tail items are omitted.
 fn pack_list_sections(
@@ -2028,9 +2013,10 @@ fn pack_list_sections(
     let total_items = items.len();
     let header_cost = estimate_tokens(header);
     let footer_cost = estimate_tokens(footer);
-    let all_items_cost: usize = items.iter().map(|s| estimate_tokens(s)).sum();
-
-    if header_cost + all_items_cost + footer_cost <= max_tokens {
+    if max_tokens == usize::MAX
+        || header_cost + items.iter().map(|s| estimate_tokens(s)).sum::<usize>() + footer_cost
+            <= max_tokens
+    {
         let mut out = String::from(header);
         for item in items {
             out.push_str(item);
@@ -2047,10 +2033,10 @@ fn pack_list_sections(
     let mut kept = 0usize;
     for item in items {
         let cost = estimate_tokens(item);
-        if kept > 0 && used + cost > budget {
+        if budget == 0 || (kept > 0 && used + cost > budget) {
             break;
         }
-        if kept == 0 && cost > budget && budget > 0 {
+        if kept == 0 && cost > budget {
             out.push_str(&cap_to_tokens(item, budget));
             out.push('\n');
             kept = 1;
@@ -2117,7 +2103,7 @@ fn non_empty_or(s: String, fallback: &str) -> String {
 // ===========================================================================
 // 13. Untagged domain result renderers (IntegrityReport, scholar entities,
 //     DocOutline, CompareItem[], DownloadResult, CatalogDetail, StructuredMeta,
-//     CacheHit[]) — strict Guardrail-2 keyset matching (no silent field loss).
+//     etc.) — strict Guardrail-2 keyset matching (no silent field loss).
 // ===========================================================================
 
 fn keys_subset_of(obj: &Map<String, Value>, allowed: &[&str]) -> bool {
@@ -2143,7 +2129,7 @@ pub fn render_untagged(value: &Value, opts: &RenderOpts) -> Option<String> {
     match value {
         Value::Object(obj) => {
             if is_integrity_report_shape(obj)
-                && let Ok(rep) = serde_json::from_value::<IntegrityReport>(value.clone())
+                && let Ok(rep) = IntegrityReport::deserialize(value)
             {
                 return Some(cap_to_tokens(
                     &render_integrity_report(&rep, opts),
@@ -2151,7 +2137,7 @@ pub fn render_untagged(value: &Value, opts: &RenderOpts) -> Option<String> {
                 ));
             }
             if is_author_profile_shape(obj)
-                && let Ok(p) = serde_json::from_value::<AuthorProfile>(value.clone())
+                && let Ok(p) = AuthorProfile::deserialize(value)
             {
                 return Some(cap_to_tokens(
                     &render_author_profile(&p, opts),
@@ -2159,7 +2145,7 @@ pub fn render_untagged(value: &Value, opts: &RenderOpts) -> Option<String> {
                 ));
             }
             if is_venue_profile_shape(obj)
-                && let Ok(p) = serde_json::from_value::<VenueProfile>(value.clone())
+                && let Ok(p) = VenueProfile::deserialize(value)
             {
                 return Some(cap_to_tokens(
                     &render_venue_profile(&p, opts),
@@ -2167,7 +2153,7 @@ pub fn render_untagged(value: &Value, opts: &RenderOpts) -> Option<String> {
                 ));
             }
             if is_org_profile_shape(obj)
-                && let Ok(p) = serde_json::from_value::<OrgProfile>(value.clone())
+                && let Ok(p) = OrgProfile::deserialize(value)
             {
                 return Some(cap_to_tokens(
                     &render_org_profile(&p, opts),
@@ -2175,7 +2161,7 @@ pub fn render_untagged(value: &Value, opts: &RenderOpts) -> Option<String> {
                 ));
             }
             if is_doc_outline_shape(obj)
-                && let Ok(o) = serde_json::from_value::<DocOutline>(value.clone())
+                && let Ok(o) = DocOutline::deserialize(value)
             {
                 return Some(cap_to_tokens(
                     &render_doc_outline(&o, opts),
@@ -2183,7 +2169,7 @@ pub fn render_untagged(value: &Value, opts: &RenderOpts) -> Option<String> {
                 ));
             }
             if is_download_result_shape(obj)
-                && let Ok(d) = serde_json::from_value::<DownloadResult>(value.clone())
+                && let Ok(d) = DownloadResult::deserialize(value)
             {
                 return Some(cap_to_tokens(
                     &render_download_result(&d, opts),
@@ -2191,7 +2177,7 @@ pub fn render_untagged(value: &Value, opts: &RenderOpts) -> Option<String> {
                 ));
             }
             if is_catalog_detail_shape(obj)
-                && let Ok(c) = serde_json::from_value::<CatalogDetail>(value.clone())
+                && let Ok(c) = CatalogDetail::deserialize(value)
             {
                 return Some(cap_to_tokens(
                     &render_catalog_detail(&c, opts),
@@ -2199,7 +2185,7 @@ pub fn render_untagged(value: &Value, opts: &RenderOpts) -> Option<String> {
                 ));
             }
             if is_structured_meta_shape(obj)
-                && let Ok(m) = serde_json::from_value::<StructuredMeta>(value.clone())
+                && let Ok(m) = StructuredMeta::deserialize(value)
             {
                 return Some(cap_to_tokens(
                     &render_structured_meta(&m, opts),
@@ -2212,7 +2198,7 @@ pub fn render_untagged(value: &Value, opts: &RenderOpts) -> Option<String> {
             if arr
                 .iter()
                 .all(|v| v.as_object().is_some_and(is_grant_record_shape))
-                && let Ok(grants) = serde_json::from_value::<Vec<GrantRecord>>(value.clone())
+                && let Ok(grants) = Vec::<GrantRecord>::deserialize(value)
             {
                 return Some(cap_to_tokens(
                     &render_grant_records(&grants, opts),
@@ -2222,19 +2208,12 @@ pub fn render_untagged(value: &Value, opts: &RenderOpts) -> Option<String> {
             if arr
                 .iter()
                 .all(|v| v.as_object().is_some_and(is_compare_item_shape))
-                && let Ok(items) = serde_json::from_value::<Vec<CompareItem>>(value.clone())
+                && let Ok(items) = Vec::<CompareItem>::deserialize(value)
             {
                 return Some(cap_to_tokens(
                     &render_compare_items(&items, opts),
                     opts.max_tokens,
                 ));
-            }
-            if arr
-                .iter()
-                .all(|v| v.as_object().is_some_and(is_cache_hit_shape))
-                && let Ok(hits) = serde_json::from_value::<Vec<CacheHit>>(value.clone())
-            {
-                return Some(render_cache_hits(&hits, opts));
             }
             None
         }
@@ -2482,14 +2461,6 @@ fn is_structured_meta_shape(obj: &Map<String, Value>) -> bool {
         )
         && obj.get("jsonLd").is_some_and(Value::is_array)
         && obj.get("opengraph").is_some_and(Value::is_object)
-}
-
-fn is_cache_hit_shape(obj: &Map<String, Value>) -> bool {
-    const ALLOWED: &[&str] = &["url", "title", "snippet", "author", "date", "sitename"];
-    keys_subset_of(obj, ALLOWED)
-        && obj.get("url").is_some_and(Value::is_string)
-        && obj.get("title").is_some_and(Value::is_string)
-        && obj.get("snippet").is_some_and(Value::is_string)
 }
 
 /// Render [`IntegrityReport`] (`scholar.integrity`) as clean, scannable Markdown.
@@ -2967,7 +2938,7 @@ fn render_compare_items(items: &[CompareItem], opts: &RenderOpts) -> String {
         items.len(),
         if items.len() == 1 { "" } else { "s" }
     );
-    let rendered: Vec<String> = items
+    let sections = items
         .iter()
         .enumerate()
         .map(|(i, c)| {
@@ -2990,25 +2961,28 @@ fn render_compare_items(items: &[CompareItem], opts: &RenderOpts) -> String {
             {
                 lines.push(format!("_published {d}_"));
             }
-            if let Some(err) = c
+            let mut header = lines.join("\n");
+            let body = if let Some(err) = c
                 .error
                 .as_deref()
                 .map(sanitize_inline)
                 .filter(|s| !s.is_empty())
             {
-                lines.push(format!("_error: {err}_"));
-            } else if let Some(ex) = c
-                .excerpt
-                .as_deref()
-                .map(sanitize_block)
-                .filter(|s| !s.is_empty())
-            {
-                lines.push(blockquote(&ex));
+                format!("_error: {err}_")
+            } else {
+                c.excerpt
+                    .as_deref()
+                    .map(sanitize_block)
+                    .map(|excerpt| blockquote(&excerpt))
+                    .unwrap_or_default()
+            };
+            if !body.is_empty() {
+                header.push('\n');
             }
-            lines.join("\n") + "\n\n"
+            (header, body)
         })
         .collect();
-    pack_list_sections(&header, &rendered, "", "sources", opts.max_tokens)
+    render_source_sections(header, sections, "\n\n", "sources", opts.max_tokens)
 }
 
 fn render_download_result(d: &DownloadResult, _opts: &RenderOpts) -> String {

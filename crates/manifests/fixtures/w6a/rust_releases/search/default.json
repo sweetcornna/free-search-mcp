@@ -1,0 +1,27 @@
+{
+  "version": 1,
+  "source": "rust_releases",
+  "op": "search",
+  "recordedAt": "2026-12-31T12:55:17Z",
+  "exchanges": [
+    {
+      "request": {
+        "method": "GET",
+        "url": "https://static.rust-lang.org/dist/channel-rust-stable.toml",
+        "headersSubset": {},
+        "bodySha256": null
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "content-type",
+            "binary/octet-stream"
+          ]
+        ],
+        "bodyText": "manifest-version = \"2\"\ndate = \"2026-12-24\"\n\n[pkg.cargo]\nversion = \"0.102.0 (6b5fa4792 2026-12-16)\"\ngit_commit_hash = \"4fe83d837d4fb63f0c49e9bf5c74ea07cb8ced25\"\n\n[pkg.rust]\nversion = \"1.101.0 (4fe83d837 2026-12-22)\"\ngit_commit_hash = \"4fe83d837d4fb63f0c49e9bf5c74ea07cb8ced25\"\n",
+        "bodyB64": null
+      }
+    }
+  ]
+}

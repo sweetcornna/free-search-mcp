@@ -1,0 +1,45 @@
+id = "japan_search"
+name = "Japan Search (ジャパンサーチ)"
+summary = "Japan’s cross-institutional digital archive of books, works of art, photographs, historical maps and museum objects."
+aliases = ["jpsearch", "ジャパンサーチ", "日本数字档案", "日本博物馆藏品", "日本古地图"]
+home_url = "https://jpsearch.go.jp/"
+tier = 2
+scopes = ["reference", "media"]
+caps = ["search"]
+transport = "plain"
+pool_role = "scope_only"
+limits = { rps = 1.0, burst = 2, concurrency = 2, timeout_ms = 8000, cache_ttl_s = 86400 }
+
+[op.search]
+summary = "Search Japan Search collections by keywords, place, creator or title, including Chinese characters."
+method = "GET"
+url = "https://jpsearch.go.jp/api/item/search/jps-cross"
+headers = { Accept = "application/json" }
+response = "json"
+returns = "records"
+examples = ['source.call("japan_search.search", { query: "北京", limit: 2 })']
+probe = { params = { query = "北京", limit = 2 }, min_results = 1, fixture = "fixtures/w6b/japan_search/search/default.json" }
+
+[op.search.params]
+query = { type = "string", required = true, to = "keyword", doc = "Search term in Japanese, Chinese or another indexed language" }
+limit = { type = "int", default = 10, min = 1, max = 50, to = "size", doc = "Maximum collection items" }
+offset = { type = "int", min = 0, to = "from", doc = "Zero-based result offset" }
+
+[op.search.map]
+total = ".hit"
+items = '''(.list // [])[] | .common | select(.id and (.title | first_str)) | {
+  id: .id,
+  title: (.title | first_str | strip_tags),
+  collection: .database,
+  provider: .provider,
+  period: (.temporal | first_str),
+  description: (.description | first_str | strip_tags),
+  rights: .contentsRightsType,
+  originalUrl: (.linkUrl | first_str),
+  url: ("https://jpsearch.go.jp/item/" + .id)
+}'''
+hit = '''{
+  title: .title,
+  url: .url,
+  snippet: ([.collection, .period, (.description // "")[:260]] | map(first_str // empty) | join(" · "))
+}'''

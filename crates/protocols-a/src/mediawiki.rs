@@ -1,9 +1,9 @@
 //! MediaWiki Action API protocol adapter (`mediawiki`, A1 §E #9 + Python `wikipedia.py`/`wikimedia.py`).
 
 use crate::common::{
-    PATH_SEGMENT_SET, clip, collapse_ws, dialect_opt_bool, dialect_opt_i64, dialect_opt_str,
-    hit_to_value, normalize_date, opt_int, opt_limit, opt_str, params_map, parse_json,
-    reject_unknown_dialect_keys, req_str, send_checked, strip_tags, strip_tags_joined,
+    PATH_SEGMENT_SET, clip, collapse_ws, cursor_number, dialect_opt_bool, dialect_opt_i64,
+    dialect_opt_str, hit_to_value, normalize_date, opt_int, opt_limit, opt_str, params_map,
+    parse_json, reject_unknown_dialect_keys, req_str, send_checked, strip_tags, strip_tags_joined,
     trim_trailing_slash, validate_base_url,
 };
 use fsm_core::{
@@ -31,6 +31,13 @@ pub struct MediaWikiAdapter {
 
 impl MediaWikiAdapter {
     pub fn new(deps: SourceDeps) -> Self {
+        let mut offset = Param::new(
+            "offset",
+            ParamType::Int,
+            "Zero-based result offset. Pass nextCursor from the previous search to continue.",
+        )
+        .with_default(json!(0));
+        offset.min = Some(0.0);
         let ops = vec![
             OpDecl::new(
                 "search",
@@ -43,6 +50,7 @@ impl MediaWikiAdapter {
                     .with_default(json!(10))
                     .with_range(1.0, 50.0),
             )
+            .with_param(offset)
             .with_param(
                 Param::new(
                     "namespace",
@@ -86,6 +94,7 @@ impl MediaWikiAdapter {
     ) -> Result<ProtocolOutput, FsmError> {
         let query = req_str(params, "query")?;
         let limit = opt_limit(params, "limit", 10, 1, 50)?;
+        let offset = opt_int(params, "offset", 0, i64::MAX)?.unwrap_or(0);
         let param_ns = opt_int(params, "namespace", 0, 10_000)?;
         let param_prop = opt_str(params, "prop")?;
         let param_lang = opt_str(params, "lang")?;
@@ -102,8 +111,10 @@ impl MediaWikiAdapter {
             .query_param("action", "query")
             .header("Accept", "application/json");
 
-        let using_generator = effective_prop.is_some();
-        if let Some(prop) = &effective_prop {
+        let expect_imageinfo = effective_prop
+            .as_deref()
+            .is_some_and(|p| p.to_ascii_lowercase().contains("imageinfo"));
+        let offset_key = if let Some(prop) = &effective_prop {
             req = req
                 .query_param("generator", "search")
                 .query_param("gsrsearch", &query)
@@ -112,10 +123,10 @@ impl MediaWikiAdapter {
                 req = req.query_param("gsrnamespace", ns.to_string());
             }
             req = req.query_param("prop", prop);
-            if prop.to_ascii_lowercase().contains("imageinfo") {
+            if expect_imageinfo {
                 req = req.query_param("iiprop", "url|extmetadata|size|mime|timestamp");
             }
-            req = req.query_param("format", "json");
+            "gsroffset"
         } else {
             req = req
                 .query_param("list", "search")
@@ -124,17 +135,18 @@ impl MediaWikiAdapter {
             if let Some(ns) = effective_ns {
                 req = req.query_param("srnamespace", ns.to_string());
             }
-            req = req.query_param("format", "json");
+            "sroffset"
+        };
+        if offset > 0 {
+            req = req.query_param(offset_key, offset.to_string());
         }
+        req = req.query_param("format", "json");
 
         let resp = send_checked(&self.deps, req, cx, KIND).await?;
         let val = parse_json(&resp, KIND)?;
         check_mw_error(&val, resp.status)?;
 
-        let expect_imageinfo = effective_prop
-            .as_deref()
-            .is_some_and(|p| p.to_ascii_lowercase().contains("imageinfo"));
-        let (hits, next_cursor) = if using_generator {
+        let hits = if effective_prop.is_some() {
             parse_generator_pages(&val, &parsed_url, limit, expect_imageinfo)
         } else {
             parse_list_search(&val, &parsed_url, limit)
@@ -142,7 +154,12 @@ impl MediaWikiAdapter {
 
         let mut out = ProtocolOutput::new(KIND, raw_base_url, "search");
         out.items = hits.into_iter().map(hit_to_value).collect();
-        out.next_cursor = next_cursor;
+        out.next_cursor = val
+            .get("continue")
+            .and_then(|continuation| continuation.get(offset_key))
+            .and_then(cursor_number)
+            .filter(|&next| next > offset)
+            .map(|next| next.to_string());
         Ok(out)
     }
 
@@ -329,7 +346,7 @@ pub(crate) fn wiki_article_url(endpoint_url: &Url, title: &str) -> String {
     format!("{origin}{script_dir}index.php?title={encoded}")
 }
 
-fn parse_list_search(val: &Value, endpoint_url: &Url, limit: usize) -> (Vec<Hit>, Option<String>) {
+fn parse_list_search(val: &Value, endpoint_url: &Url, limit: usize) -> Vec<Hit> {
     let mut hits = Vec::new();
     if let Some(arr) = val.pointer("/query/search").and_then(Value::as_array) {
         for item in arr {
@@ -362,13 +379,7 @@ fn parse_list_search(val: &Value, endpoint_url: &Url, limit: usize) -> (Vec<Hit>
         }
     }
 
-    let next_cursor = val.pointer("/continue/sroffset").and_then(|v| {
-        v.as_i64()
-            .map(|n| n.to_string())
-            .or_else(|| v.as_str().map(str::to_owned))
-    });
-
-    (hits, next_cursor)
+    hits
 }
 
 fn parse_generator_pages(
@@ -376,7 +387,7 @@ fn parse_generator_pages(
     endpoint_url: &Url,
     limit: usize,
     expect_imageinfo: bool,
-) -> (Vec<Hit>, Option<String>) {
+) -> Vec<Hit> {
     let mut pages: Vec<&Value> = val
         .pointer("/query/pages")
         .and_then(Value::as_object)
@@ -448,13 +459,7 @@ fn parse_generator_pages(
         }
     }
 
-    let next_cursor = val.pointer("/continue/gsroffset").and_then(|v| {
-        v.as_i64()
-            .map(|n| n.to_string())
-            .or_else(|| v.as_str().map(str::to_owned))
-    });
-
-    (hits, next_cursor)
+    hits
 }
 
 fn extmeta_value(extmetadata: Option<&Map<String, Value>>, key: &str) -> String {

@@ -1,0 +1,49 @@
+id = "openaire_projects"
+name = "OpenAIRE Research Projects"
+summary = "Research projects and grants from international funders in the OpenAIRE Graph, including award amounts, funding periods and project objectives."
+aliases = ["openaire grants", "openaire projects", "research grants", "国际科研项目"]
+home_url = "https://graph.openaire.eu/"
+tier = 1
+scopes = ["academic.grants"]
+caps = ["search", "grant"]
+transport = "plain"
+pool_role = "scope_only"
+limits = { rps = 1.0, burst = 3, concurrency = 2, timeout_ms = 8000, cache_ttl_s = 21600, host_bucket = "api.openaire.eu" }
+
+[op.search]
+summary = "Search for funded research projects by topic and active year."
+method = "GET"
+url = "https://api.openaire.eu/graph/v3/projects"
+headers = { Accept = "application/json" }
+response = "json"
+returns = "records"
+probe = { params = { query = "climate", limit = 3 }, min_results = 2, fixture = "fixtures/w6a/openaire_projects/search/default.json" }
+examples = ['source.call("openaire_projects.search", { query: "climate", limit: 3 })']
+
+[op.search.params]
+query = { type = "string", required = true, to = "search", doc = "Project title, keyword or acronym" }
+limit = { type = "int", default = 10, min = 1, max = 50, to = "pageSize", doc = "Maximum results to return" }
+activeYear = { type = "int", doc = "Only projects active during this calendar year" }
+page = { type = "int", min = 1, doc = "One-based results page" }
+
+[op.search.map]
+items = '''.results[] | select(.id and .title) | {
+  id, code, acronym,
+  title: (.title | strip_tags),
+  funder: (.fundings[0].name // .funding.funder.name // ""),
+  amount: .granted.fundedAmount,
+  currency: .granted.currency,
+  startDate: (.startDate | parse_date),
+  endDate: (.endDate | parse_date),
+  summary: ((.summary // "" | strip_tags)[0:600]),
+  website: .websiteUrl,
+  url: ("https://api.openaire.eu/graph/v3/projects/" + .id),
+  source: "openaire_projects"
+}'''
+hit = '''{
+  kind: "record",
+  title, url,
+  snippet: ([.funder, .code, .summary] | map(select(. != null and . != "")) | join(" · "))[0:280],
+  date: .startDate,
+  dateSource: "api"
+}'''

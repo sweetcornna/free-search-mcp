@@ -1,0 +1,29 @@
+{
+  "version": 1,
+  "source": "arch_packages",
+  "op": "package",
+  "recordedAt": "2026-12-31T11:45:11Z",
+  "exchanges": [
+    {
+      "request": {
+        "method": "GET",
+        "url": "https://archlinux.org/packages/search/json/?arch=x86_64&name=rust&repo=Extra",
+        "headersSubset": {
+          "accept": "application/json"
+        },
+        "bodySha256": null
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "content-type",
+            "application/json"
+          ]
+        ],
+        "bodyText": "{\"version\": 2, \"limit\": 250, \"valid\": true, \"results\": [{\"pkgname\": \"rust\", \"pkgbase\": \"rust\", \"repo\": \"extra\", \"arch\": \"x86_64\", \"pkgver\": \"1.101.0\", \"pkgrel\": \"1\", \"epoch\": 1, \"pkgdesc\": \"Systems programming language focused on safety, speed and concurrency\", \"url\": \"https://www.rust-lang.org/\", \"filename\": \"rust-1:1.101.0-1-x86_64.pkg.tar.zst\", \"compressed_size\": 101167973, \"installed_size\": 429781355, \"build_date\": \"2026-12-24T16:38:42Z\", \"last_update\": \"2026-12-25T20:30:06.133Z\", \"flag_date\": null, \"maintainers\": [\"heftig\", \"freswa\"], \"packager\": \"heftig\", \"groups\": [], \"licenses\": [\"Apache-2.0 OR MIT\"], \"conflicts\": [\"cargo\", \"rust-docs<1:1.56.1-3\", \"rustfmt\"], \"provides\": [\"cargo\", \"rustfmt\"], \"replaces\": [\"cargo\", \"cargo-tree\", \"rust-docs<1:1.56.1-3\", \"rustfmt\"], \"depends\": [\"bash\", \"compiler-rt\", \"curl\", \"gcc\", \"glibc\", \"libcurl.so=4-64\", \"libgcc\", \"libgcc_s.so=1-64\", \"libgit2\", \"libgit2.so=1.9-64\", \"libsqlite3.so=0-64\", \"libssh2\", \"libssh2.so=1-64\", \"libssl.so=4-64\", \"libstdc++\", \"lld\", \"llvm\", \"llvm-libs\", \"openssl\", \"sqlite\", \"zlib\"], \"optdepends\": [\"gdb: rust-gdb script\", \"lldb: rust-lldb script\"], \"makedepends\": [\"aarch64-linux-gnu-gcc\", \"aarch64-linux-gnu-glibc\", \"clang=23.1.7\", \"cmake\", \"lib32-gcc-libs\", \"lib32-glibc\", \"libffi\", \"llvm=23.1.7\", \"musl\", \"musl-aarch64\", \"ninja\", \"perl\", \"python\", \"rust\", \"rust-pgo-data\", \"wasi-libc\", \"wasm-component-ld\"], \"checkdepends\": []}], \"num_pages\": 1, \"count\": 1, \"page\": 1}",
+        "bodyB64": null
+      }
+    }
+  ]
+}

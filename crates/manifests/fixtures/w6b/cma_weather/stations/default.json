@@ -1,0 +1,50 @@
+{
+  "version": 1,
+  "source": "cma_weather",
+  "op": "stations",
+  "recordedAt": "2026-12-31T11:37:25Z",
+  "exchanges": [
+    {
+      "request": {
+        "method": "GET",
+        "url": "https://weather.cma.cn/api/dict/province",
+        "headersSubset": {
+          "accept": "application/json"
+        },
+        "bodySha256": null
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "content-type",
+            "application/json;charset=UTF-8"
+          ]
+        ],
+        "bodyText": "{\"msg\":\"success\",\"code\":0,\"data\":\"ABJ,北京|ATJ,天津|AHE,河北|ASX,山西|ANM,内蒙古|ALN,辽宁|AJL,吉林|AHL,黑龙江|ASH,上海|AJS,江苏|AZJ,浙江|AAH,安徽|AFJ,福建|AJX,江西|ASD,山东|AHA,河南|AHB,湖北|AHN,湖南|AGD,广东|AGX,广西|AHI,海南|ACQ,重庆|ASC,四川|AGZ,贵州|AYN,云南|AXZ,西藏|ASN,陕西|AGS,甘肃|AQH,青海|ANX,宁夏|AXJ,新疆|AXG,香港|AAM,澳门|ATW,台湾\"}",
+        "bodyB64": null
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "url": "https://weather.cma.cn/api/dict/province/ABJ",
+        "headersSubset": {
+          "accept": "application/json"
+        },
+        "bodySha256": null
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "content-type",
+            "application/json;charset=UTF-8"
+          ]
+        ],
+        "bodyText": "{\"msg\":\"success\",\"code\":0,\"data\":\"54398,顺义|54511,北京|54594,大兴|54416,密云|54424,平谷|54406,延庆|54419,怀柔|54596,房山|54499,昌平|54431,通州|54505,门头沟|54514,丰台|54433,朝阳|54399,海淀|54513,石景山\"}",
+        "bodyB64": null
+      }
+    }
+  ]
+}

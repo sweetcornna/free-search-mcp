@@ -52,6 +52,7 @@ impl Draft {
         sections.retain(|s| s.start_char < total_chars);
         ParsedDoc {
             format: self.format,
+            final_url: None,
             title: self.title.filter(|t| !t.trim().is_empty()),
             text,
             total_chars,

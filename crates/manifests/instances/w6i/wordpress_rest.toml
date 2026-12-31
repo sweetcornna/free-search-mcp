@@ -1,0 +1,40 @@
+protocol = "wordpress_rest"
+
+[[instance]]
+id = "nasa_science_wp"
+name = "NASA Science"
+summary = "NASA science mission pages, research updates and explainers on space telescopes, the solar system, Earth and astrophysics."
+aliases = ["美国宇航局科学", "美国航天局科学", "NASA Science news", "NASA science missions", "science.nasa.gov"]
+home_url = "https://science.nasa.gov"
+base_url = "https://science.nasa.gov"
+scopes = ["news", "reference"]
+caps = ["search"]
+tier = 1
+pool_role = "explicit"
+probe = { op = "search", params = { query = "Mars", limit = 2 }, min_results = 1 }
+
+[[instance]]
+id = "berkeley_news_wp"
+name = "Berkeley News"
+summary = "University of California, Berkeley reporting on research discoveries, scientists, public policy and campus news."
+aliases = ["加州大学伯克利分校新闻", "伯克利科研新闻", "UC Berkeley news", "news.berkeley.edu"]
+home_url = "https://news.berkeley.edu"
+base_url = "https://news.berkeley.edu"
+scopes = ["news", "reference"]
+caps = ["search"]
+tier = 1
+pool_role = "explicit"
+probe = { op = "search", params = { query = "physics", limit = 2 }, min_results = 1 }
+
+[[instance]]
+id = "nvidia_blog_wp"
+name = "NVIDIA Technical Blog"
+summary = "NVIDIA engineering articles and tutorials on CUDA, GPU programming, accelerated computing, graphics and inference."
+aliases = ["英伟达技术博客", "CUDA 开发博客", "NVIDIA developer blog", "CUDA blog", "developer.nvidia.com"]
+home_url = "https://developer.nvidia.com/blog"
+base_url = "https://developer.nvidia.com/blog"
+scopes = ["docs", "code", "news"]
+caps = ["search"]
+tier = 1
+pool_role = "explicit"
+probe = { op = "search", params = { query = "CUDA", limit = 2 }, min_results = 1 }

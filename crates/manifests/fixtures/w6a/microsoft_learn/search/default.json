@@ -1,0 +1,33 @@
+{
+  "version": 1,
+  "source": "microsoft_learn",
+  "op": "search",
+  "recordedAt": "2026-12-31T09:25:40Z",
+  "exchanges": [
+    {
+      "request": {
+        "method": "GET",
+        "url": "https://learn.microsoft.com/api/search?locale=en-us&%24top=3&search=PowerShell",
+        "headersSubset": {
+          "accept": "application/json"
+        },
+        "bodySha256": null
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "cache-control",
+            "max-age=0, no-cache, no-store"
+          ],
+          [
+            "content-type",
+            "application/json; charset=utf-8"
+          ]
+        ],
+        "bodyText": "{\"results\":[{\"title\":\"What is PowerShell? - PowerShell\",\"url\":\"https://learn.microsoft.com/en-us/powershell/scripting/overview\",\"displayUrl\":{\"content\":\"/powershell/scripting/overview\",\"hitHighlights\":[{\"start\":1,\"length\":10}]},\"description\":\"Command-line Shell PowerShell is a modern command shell that includes the best features of other popular shells.  ...s and returns .NET objectsThe shell includes the following features: Robust command-line history Tab completion and command prediction (See about_PSReadLine) Supports command and parameter aliases Pipeline for chaining commands.\",\"descriptions\":[{\"content\":\"Command-line Shell PowerShell is a modern command shell that includes the best features of other popular shells.  ...s and returns .NET objectsThe shell includes the following features: Robust command-line history Tab completion and command prediction (See about_PSReadLine) Supports command and parameter aliases Pipeline for chaining commands.\",\"hitHighlights\":[{\"start\":0,\"length\":56},{\"start\":113,\"length\":31},{\"start\":175,\"length\":77},{\"start\":313,\"length\":10}]}],\"lastUpdatedDate\":\"2026-08-12T22:13:00+00:00\",\"breadcrumbs\":[],\"category\":\"Documentation\",\"products\":[]},{\"title\":\"Getting Started with PowerShell - PowerShell 101\",\"url\":\"https://learn.microsoft.com/en-us/powershell/scripting/learn/ps101/01-getting-started\",\"displayUrl\":{\"content\":\"/powershell/scripting/learn/ps101/01-getting-started\",\"hitHighlights\":[{\"start\":1,\"length\":10}]},\"description\":\"Documentation index: https://learn.microsoft.com/llms.txt Chapter 1 - Getting started with PowerShell Summarize this article for me In this article This chapter focuses on finding and launching PowerShell and solving the initial pain points that new users experience with PowerShell. Follow along and walk through the examples in this chapter on.\",\"descriptions\":[{\"content\":\"Documentation index: https://learn.microsoft.com/llms.txt Chapter 1 - Getting started with PowerShell Summarize this article for me In this article This chapter focuses on finding and launching PowerShell and solving the initial pain points that new users experience with PowerShell. Follow along and walk through the examples in this chapter on.\",\"hitHighlights\":[{\"start\":69,\"length\":33},{\"start\":171,\"length\":34},{\"start\":208,\"length\":9}]}],\"lastUpdatedDate\":\"2026-05-04T22:10:00+00:00\",\"breadcrumbs\":[],\"category\":\"Documentation\",\"products\":[]},{\"title\":\"What is Windows PowerShell? - PowerShell\",\"url\":\"https://learn.microsoft.com/en-us/powershell/scripting/what-is-windows-powershell\",\"displayUrl\":{\"content\":\"/powershell/scripting/what-is-windows-powershell\",\"hitHighlights\":[{\"start\":1,\"length\":10},{\"start\":38,\"length\":10}]},\"description\":\"Documentation index: https://learn.microsoft.com/llms.txt What is Windows PowerShell. Summarize this article for me In this article Windows PowerShell and PowerShell are two separate products. Windows PowerShell is the version of PowerShell that ships in Windows. This version of PowerShell uses the full .NET Framework, which only runs on Windows..\",\"descriptions\":[{\"content\":\"Documentation index: https://learn.microsoft.com/llms.txt What is Windows PowerShell. Summarize this article for me In this article Windows PowerShell and PowerShell are two separate products. Windows PowerShell is the version of PowerShell that ships in Windows. This version of PowerShell uses the full .NET Framework, which only runs on Windows..\",\"hitHighlights\":[]}],\"lastUpdatedDate\":\"2025-11-21T23:08:00+00:00\",\"breadcrumbs\":[],\"category\":\"Documentation\",\"products\":[]}],\"spellingCorrection\":[],\"scopeRemoved\":false,\"count\":1001238,\"nextLink\":\"https://learn.microsoft.com/api/Search?locale=en-us\\u0026$top=3\\u0026search=PowerShell\\u0026$skip=3\",\"srcheng\":\"01\",\"termHasSynonyms\":false,\"searchType\":\"semantic\"}",
+        "bodyB64": null
+      }
+    }
+  ]
+}

@@ -16,24 +16,26 @@
 //! - Verbatim return for non-HTML/XML content types (`application/json`, `text/plain`, etc.).
 //! - `fetch_batch` cap: ≤ 20 URLs, ≤ 8 concurrent, returning one `PageResult` per input in order.
 
+use crate::FetchService;
 use crate::charset::decode_body;
 use crate::downloads::sha256_hex;
-use crate::gnews::{GnewsResolver, is_google_news_url};
+use crate::gnews::is_google_news_url;
 use crate::html::{extract_html, run_html_blocking};
 use crate::request::{
-    HostRateLimiter, check_http_url_offline, check_tainted_host, parse_retry_after,
-    send_get_with_redirects,
+    check_http_url_offline, check_tainted_host, parse_retry_after, send_get_with_redirects,
 };
-use fsm_core::text::{estimate_tokens, smart_truncate};
+use fsm_core::text::{estimate_tokens, truncated_prefix};
+pub use fsm_core::url_canon::canonical_cache_key;
 use fsm_core::url_canon::host_of;
 use fsm_core::{
-    BinaryHandle, CallCx, DocApi, FetchMethod, FetchOpts, FetchOutcome, FsmError, HttpBytes,
-    InlineImageMeta, PageResult, RenderMode, SourceDeps, TransportProfile,
+    BinaryHandle, CallCx, FetchMethod, FetchOpts, FetchOutcome, FsmError, HttpBytes,
+    InlineImageMeta, PageResult, RenderMode, SourceDeps, StoreApi, TransportProfile,
 };
-use futures::future::join_all;
+use fsm_search::cache::PendingWrite;
+use futures::{StreamExt, stream};
 use jiff::Timestamp;
-use std::sync::Arc;
-use tokio::sync::Semaphore;
+use std::collections::HashMap;
+use std::time::Instant;
 use url::Url;
 
 pub const MAX_BATCH_URLS: usize = 20;
@@ -70,16 +72,19 @@ const ASSET_CTYPES: [&str; 7] = [
     "application/wasm",
 ];
 
-/// Canonical cache key (`url::Url` serialization with any fragment stripped).
-pub fn canonical_cache_key(url: &str) -> String {
-    let trimmed = url.trim();
-    match Url::parse(trimmed) {
-        Ok(mut parsed) => {
-            parsed.set_fragment(None);
-            parsed.into()
-        }
-        Err(_) => trimmed.to_owned(),
+/// Read the same full page for cache.getPage and web.fetch. A refresh
+/// through another spelling takes precedence over a legacy exact match.
+pub async fn cached_page(
+    store: &dyn StoreApi,
+    requested: &str,
+    max_age_s: Option<u64>,
+) -> Result<Option<PageResult>, FsmError> {
+    let canonical = canonical_cache_key(requested);
+    let hit = store.get_page(&canonical, max_age_s).await?;
+    if hit.is_none() && canonical != requested {
+        return store.get_page(requested, max_age_s).await;
     }
+    Ok(hit)
 }
 
 /// Current UTC timestamp formatted as `YYYY-MM-DDTHH:MM:SSZ`.
@@ -190,27 +195,66 @@ async fn record_fetched_host(url: &str, cx: &CallCx) {
     }
 }
 
-async fn store_page_under_keys(
-    base_page: &PageResult,
-    req_key: &str,
-    canon_key: &str,
-    final_key: &str,
+async fn update_page_cache(
+    requested: &str,
+    target: &str,
+    page: Option<&PageResult>,
     deps: &SourceDeps,
+    writer: &PendingWrite,
 ) {
-    let mut keys: Vec<&str> = Vec::with_capacity(3);
-    keys.push(req_key);
-    if canon_key != req_key {
-        keys.push(canon_key);
-    }
-    if final_key != req_key && final_key != canon_key {
-        keys.push(final_key);
-    }
-    for key in keys {
-        let mut copy = base_page.clone();
-        copy.url = key.to_owned();
-        if let Err(e) = deps.store.put_page(&copy, deps.cfg.cache_ttl_s).await {
-            tracing::warn!("could not cache page {key}: {e}");
+    let canonical = canonical_cache_key(requested);
+    // Fragments are local anchors. Keep a bare origin readable by its original
+    // spelling without storing one alias per anchor.
+    let original = requested
+        .split_once('#')
+        .map_or(requested, |(base, _)| base);
+    let mut aliases = Vec::with_capacity(2);
+    for url in [original, &canonical] {
+        if url != target && !aliases.contains(&url) {
+            aliases.push(url);
         }
+    }
+    let update = async {
+        if let Some(page) = page {
+            deps.store
+                .put_page_with_aliases(page, &aliases, deps.cfg.cache_ttl_s)
+                .await
+        } else {
+            // A binary response or partial document supersedes any previous
+            // full page, but cannot be indexed as the complete new version.
+            aliases.push(target);
+            deps.store.invalidate_pages(&aliases).await
+        }
+    };
+    if let Err(e) = writer.write_pair(&canonical, target, update).await {
+        tracing::warn!(url = %target, "could not update page cache: {e}");
+    }
+}
+
+/// The cache keeps the complete text. Clip only the returned page and keep
+/// document offsets in consumed source characters, before hint/marker text.
+fn limit_page(page: &mut PageResult, max_chars: usize, doc_offset: Option<usize>) {
+    let clipped = truncated_prefix(&page.content, max_chars);
+    let mut changed = clipped.is_some();
+    let offset = clipped.map(|(content, consumed)| {
+        page.content = content;
+        page.truncated = true;
+        consumed
+    });
+    if page.method == FetchMethod::Document && page.truncated && !page.content.contains("doc.read")
+    {
+        let consumed = offset
+            .or(doc_offset)
+            .unwrap_or_else(|| page.content.chars().count());
+        page.content.push_str(&format_doc_pagination_hint(
+            &page.url,
+            consumed.min(page.total_chars),
+            page.total_chars,
+        ));
+        changed = true;
+    }
+    if changed {
+        page.tokens_estimated = estimate_tokens(&page.content);
     }
 }
 
@@ -307,106 +351,51 @@ async fn build_asset_outcome(
     Ok(FetchOutcome::Page(page))
 }
 
-async fn fetch_as_asset(
-    url: &str,
-    inline_image: bool,
-    deps: &SourceDeps,
-    cx: &CallCx,
-) -> Result<FetchOutcome, FsmError> {
-    let (final_url, resp) = send_get_with_redirects(
-        url,
-        &[],
-        TransportProfile::Plain,
-        deps.cfg.max_response_bytes,
-        "fetch",
-        deps,
-        cx,
-    )
-    .await?;
-
-    if resp.status == 429 {
-        return Err(FsmError::RateLimited {
-            source_id: host_of(&final_url),
-            retry_after_s: parse_retry_after(&resp),
-        });
-    }
-    if !resp.is_success() {
-        return Err(FsmError::upstream(
-            "fetch",
-            Some(resp.status),
-            format!("HTTP {} fetching asset {final_url}", resp.status),
-        ));
-    }
-
-    record_fetched_host(&final_url, cx).await;
-    build_asset_outcome(
-        &final_url,
-        resp,
-        inline_image,
-        deps.cfg.max_response_bytes,
-        cx,
-    )
-    .await
-}
-
 async fn fetch_as_document(
-    url: &str,
-    req_key: &str,
-    canon_key: &str,
-    deps: &SourceDeps,
-    docs: &Arc<dyn DocApi>,
+    service: &FetchService,
+    requested: &str,
+    response: Option<(HttpBytes, Instant)>,
+    max_age_s: Option<u64>,
+    writer: &PendingWrite,
     cx: &CallCx,
 ) -> Result<FetchOutcome, FsmError> {
-    check_tainted_host(url, cx).await?;
+    let deps = &service.deps;
     let max_chars = deps.cfg.max_content_chars;
-    let slice = docs.read(url, 0, Some(max_chars), cx).await?;
-
-    let title = slice.title.unwrap_or_default();
-    let full_total = slice.total_chars.max(slice.content.chars().count());
-    let now = now_rfc3339();
-
-    // Only write complete (untruncated) documents into the page cache so `cache.getPage`
-    // never serves a 50k first-slice as full text; `DocApi` owns full-document caching.
-    if !slice.truncated {
-        let mut cached_page = PageResult::new(
-            url,
-            title.clone(),
-            slice.content.clone(),
-            FetchMethod::Document,
-        );
-        cached_page.total_chars = full_total;
-        cached_page.truncated = false;
-        cached_page.retrieved_at = now.clone();
-        let final_key = canonical_cache_key(url);
-        store_page_under_keys(&cached_page, req_key, canon_key, &final_key, deps).await;
-    }
-
-    let (mut content, soft_trunc) = smart_truncate(&slice.content, max_chars);
-    let truncated = slice.truncated || soft_trunc;
-    if truncated {
-        let next_start = slice.returned_chars.min(full_total);
-        content.push_str(&format_doc_pagination_hint(url, next_start, full_total));
-    }
-
-    let mut page = PageResult::new(url, title, content, FetchMethod::Document);
-    page.total_chars = full_total;
-    page.truncated = truncated;
-    page.retrieved_at = now;
-    record_fetched_host(url, cx).await;
+    let slice = service
+        .docs
+        .read_for_fetch(requested, max_chars, response, max_age_s, cx)
+        .await?;
+    let destination = canonical_cache_key(slice.final_url.as_deref().unwrap_or(requested));
+    let mut page = PageResult::new(
+        destination,
+        slice.title.unwrap_or_default(),
+        slice.content,
+        FetchMethod::Document,
+    );
+    page.total_chars = page.total_chars.max(slice.total_chars);
+    page.truncated = slice.truncated;
+    page.retrieved_at = now_rfc3339();
+    update_page_cache(
+        requested,
+        &page.url,
+        (!page.truncated).then_some(&page),
+        deps,
+        writer,
+    )
+    .await;
+    limit_page(&mut page, max_chars, Some(slice.returned_chars));
+    record_fetched_host(&page.url, cx).await;
     Ok(FetchOutcome::Page(page))
 }
 
 /// Core `web.fetch` implementation.
-#[allow(clippy::too_many_arguments)]
 pub async fn fetch_page(
+    service: &FetchService,
     raw_url: &str,
     opts: FetchOpts,
-    deps: &SourceDeps,
-    docs: &Arc<dyn DocApi>,
-    gnews: &GnewsResolver,
-    fetch_limiter: Option<&HostRateLimiter>,
     cx: &CallCx,
 ) -> Result<FetchOutcome, FsmError> {
+    let deps = &service.deps;
     // 1. Validate scheme (http(s) ONLY) + offline SSRF layers 1–3 BEFORE gnews or cache.
     check_http_url_offline(raw_url, deps)?;
     let mut url = raw_url.trim().to_owned();
@@ -420,76 +409,60 @@ pub async fn fetch_page(
         ));
     }
 
+    let writer = service.page_writes.claim_pending();
+
     // 3. Best-effort Google News batchexecute URL resolution (single-flight + 2048 memo).
     //    Skipped when tainted under M6 so no batchexecute RPC or arbitrary publisher host is hit.
     if !cx.is_tainted()
         && is_google_news_url(&url)
-        && let Some(resolved) = gnews.resolve(&url, deps, cx).await
+        && let Some(resolved) = service.gnews.resolve(&url, deps, cx).await
     {
         url = resolved;
         // Re-check offline SSRF layers 1–3 on the resolved publisher URL BEFORE cache lookup!
         check_http_url_offline(&url, deps)?;
     }
 
-    let req_key = url.clone();
-    let canon_key = canonical_cache_key(&url);
+    let req_key = url.as_str();
 
     // 4. Page cache lookup (skipped when force_refresh, inline_image, or max_age_hours <= 0).
-    let max_age_s: Option<u64> = opts.max_age_hours.map(|h| {
-        if h <= 0.0 {
-            0
-        } else {
-            (h * 3600.0).round() as u64
+    let max_age_s = if opts.force_refresh {
+        Some(0)
+    } else {
+        opts.max_age_hours.map(fsm_core::max_age_seconds)
+    };
+    if !opts.inline_image
+        && max_age_s != Some(0)
+        && let Some(mut cached) = cx
+            .wait_for(cached_page(deps.store.as_ref(), req_key, max_age_s))
+            .await??
+    {
+        if cached.url != req_key {
+            check_http_url_offline(&cached.url, deps)?;
         }
-    });
-    let skip_cache_read = opts.force_refresh || opts.inline_image || max_age_s == Some(0);
-    if !skip_cache_read {
-        let mut hit = deps.store.get_page(&req_key, max_age_s).await?;
-        if hit.is_none() && canon_key != req_key {
-            hit = deps.store.get_page(&canon_key, max_age_s).await?;
+        limit_page(&mut cached, deps.cfg.max_content_chars, None);
+        cached.method = FetchMethod::Cache;
+        if cached.cache_age_s.is_none() && !cached.retrieved_at.is_empty() {
+            cached.cache_age_s = cache_age_from_rfc3339(&cached.retrieved_at);
         }
-        if let Some(mut cached) = hit {
-            let was_doc = cached.method == FetchMethod::Document;
-            let full_chars = cached.total_chars.max(cached.content.chars().count());
-            let (mut content, was_trunc) =
-                smart_truncate(&cached.content, deps.cfg.max_content_chars);
-            let is_trunc = cached.truncated || was_trunc;
-            if was_doc && is_trunc && !content.contains("doc.read") {
-                let shown = content.chars().count().min(full_chars);
-                content.push_str(&format_doc_pagination_hint(&url, shown, full_chars));
-            }
-            cached.method = FetchMethod::Cache;
-            cached.total_chars = full_chars;
-            cached.truncated = is_trunc;
-            cached.tokens_estimated = estimate_tokens(&content);
-            cached.content = content;
-            if cached.cache_age_s.is_none() && !cached.retrieved_at.is_empty() {
-                cached.cache_age_s = cache_age_from_rfc3339(&cached.retrieved_at);
-            }
-            record_fetched_host(&url, cx).await;
-            return Ok(FetchOutcome::Page(cached));
-        }
+        record_fetched_host(&cached.url, cx).await;
+        return Ok(FetchOutcome::Page(cached));
     }
 
     // 5. Enforce M6 taint rule BEFORE acquiring fetch limiter or starting any outbound transfer.
     check_tainted_host(&url, cx).await?;
 
     // 6. Global outbound fetch pacing (never applied to cache hits or rejected URLs).
-    if let Some(limiter) = fetch_limiter {
+    if let Some(limiter) = &service.fetch_limiter {
         limiter.acquire("fetch", cx).await?;
     }
 
     // 7. Route PDF/Office URLs to DocApi before downloading as text.
     if is_document_url(&url) {
-        return fetch_as_document(&url, &req_key, &canon_key, deps, docs, cx).await;
+        return fetch_as_document(service, req_key, None, max_age_s, &writer, cx).await;
     }
 
-    // 8. Route image URLs to asset description / inline image path.
-    if is_asset_url(&url) {
-        return fetch_as_asset(&url, opts.inline_image, deps, cx).await;
-    }
-
-    // 9. Standard HTTP fetch via Chrome transport profile (≤ 5 manual redirects + per-hop SSRF/taint).
+    // 8. Use the plain profile for image URLs, Chrome for web pages.
+    let asset = is_asset_url(&url);
     let headers = [
         (
             "Accept".to_owned(),
@@ -500,10 +473,15 @@ pub async fn fetch_page(
             deps.cfg.accept_language.clone(),
         ),
     ];
+    let started = Instant::now();
     let (final_url, resp) = send_get_with_redirects(
         &url,
-        &headers,
-        TransportProfile::Chrome,
+        if asset { &[] } else { &headers },
+        if asset {
+            TransportProfile::Plain
+        } else {
+            TransportProfile::Chrome
+        },
         deps.cfg.max_response_bytes,
         "fetch",
         deps,
@@ -525,29 +503,37 @@ pub async fn fetch_page(
         ));
     }
 
-    let raw_ctype = resp.header("content-type").unwrap_or("").to_owned();
+    let final_url = canonical_cache_key(&final_url);
     let media = resp.media_type().unwrap_or_default();
-
-    // Extension-less URL serving a PDF/Office document.
-    if is_document_ctype(&media) {
-        return fetch_as_document(&final_url, &req_key, &canon_key, deps, docs, cx).await;
+    // Reuse the response even when only the content type revealed the format.
+    if !asset && is_document_ctype(&media) {
+        return fetch_as_document(
+            service,
+            req_key,
+            Some((resp, started)),
+            max_age_s,
+            &writer,
+            cx,
+        )
+        .await;
     }
-
-    // Extension-less URL serving an image or opaque binary asset (reuse already-fetched bytes!).
-    if is_asset_ctype(&media) {
-        record_fetched_host(&final_url, cx).await;
-        return build_asset_outcome(
+    if asset || is_asset_ctype(&media) {
+        let outcome = build_asset_outcome(
             &final_url,
             resp,
             opts.inline_image,
             deps.cfg.max_response_bytes,
             cx,
         )
-        .await;
+        .await?;
+        update_page_cache(req_key, &final_url, None, deps, &writer).await;
+        record_fetched_host(&final_url, cx).await;
+        return Ok(outcome);
     }
 
+    let raw_ctype = resp.header("content-type").unwrap_or("");
     let resp_truncated = resp.truncated;
-    let decoded = decode_body(&resp.body, &raw_ctype, Some(&final_url));
+    let decoded = decode_body(&resp.body, raw_ctype, Some(&final_url));
     if decoded.is_empty() {
         return Err(FsmError::upstream(
             "fetch",
@@ -576,35 +562,15 @@ pub async fn fetch_page(
         (String::new(), decoded, None, None, None, false)
     };
 
-    let now = now_rfc3339();
-    let full_chars = full_md.chars().count();
-    let media_opt = (!media.is_empty()).then_some(media);
-    let upstream_truncated = resp_truncated || html_truncated;
-
-    // Persist FULL untruncated content in page cache under requested, canonical, and final URLs
-    // so repeat fetches and `cache.getPage(<requested url>)` always hit.
-    let mut full_page = PageResult::new(&final_url, &title, &full_md, FetchMethod::Http);
-    full_page.total_chars = full_chars;
-    full_page.truncated = upstream_truncated;
-    full_page.author = author.clone();
-    full_page.published_date = published_date.clone();
-    full_page.sitename = sitename.clone();
-    full_page.media_type = media_opt.clone();
-    full_page.retrieved_at = now.clone();
-    let final_key = canonical_cache_key(&final_url);
-    store_page_under_keys(&full_page, &req_key, &canon_key, &final_key, deps).await;
-
-    // Truncate returned content to MAX_CONTENT_CHARS (default 50,000).
-    let (content, soft_trunc) = smart_truncate(&full_md, deps.cfg.max_content_chars);
-    let mut page = PageResult::new(&final_url, title, content, FetchMethod::Http);
-    page.total_chars = full_chars;
-    page.truncated = soft_trunc || upstream_truncated;
+    let mut page = PageResult::new(&final_url, title, full_md, FetchMethod::Http);
+    page.truncated = resp_truncated || html_truncated;
     page.author = author;
     page.published_date = published_date;
     page.sitename = sitename;
-    page.media_type = media_opt;
-    page.retrieved_at = now;
-
+    page.media_type = (!media.is_empty()).then_some(media);
+    page.retrieved_at = now_rfc3339();
+    update_page_cache(req_key, &final_url, Some(&page), deps, &writer).await;
+    limit_page(&mut page, deps.cfg.max_content_chars, None);
     record_fetched_host(&final_url, cx).await;
     Ok(FetchOutcome::Page(page))
 }
@@ -642,15 +608,11 @@ pub fn outcome_to_page(outcome: FetchOutcome) -> PageResult {
 /// `UnsafeUrl` or upstream HTTP failures) are recorded in-place as placeholder
 /// entries (`[fetch failed: ...]`) so valid siblings are never dropped; only
 /// `BudgetExceeded` and exec cancellation abort the batch.
-#[allow(clippy::too_many_arguments)]
 pub async fn fetch_batch_pages(
+    service: &FetchService,
     urls: Vec<String>,
     opts: FetchOpts,
     max_concurrency: u8,
-    deps: &SourceDeps,
-    docs: &Arc<dyn DocApi>,
-    gnews: &GnewsResolver,
-    fetch_limiter: Option<&HostRateLimiter>,
     cx: &CallCx,
 ) -> Result<Vec<PageResult>, FsmError> {
     if urls.len() > MAX_BATCH_URLS {
@@ -671,45 +633,47 @@ pub async fn fetch_batch_pages(
     } else {
         max_concurrency.min(MAX_BATCH_CONCURRENCY)
     } as usize;
-    let sem = Arc::new(Semaphore::new(conc));
-
-    let futs = urls.into_iter().map(|url| {
-        let sem = Arc::clone(&sem);
-        let opts = opts.clone();
-        async move {
-            let _permit = sem
-                .acquire_owned()
-                .await
-                .map_err(|_| FsmError::internal("semaphore", "batch semaphore closed"))?;
-            if cx.cancel.is_cancelled() {
-                return Ok::<(String, Result<FetchOutcome, FsmError>), FsmError>((
-                    url,
-                    Err(FsmError::Timeout(0)),
-                ));
-            }
-            let res = fetch_page(&url, opts, deps, docs, gnews, fetch_limiter, cx).await;
-            Ok((url, res))
+    // One request per distinct input, even for a forced refresh. Keep the
+    // original order for scheduling and for reporting per-URL errors.
+    let mut first = HashMap::new();
+    let mut copies = Vec::new();
+    let mut unique = Vec::with_capacity(urls.len());
+    for (index, url) in urls.iter().enumerate() {
+        let key = url.split_once('#').map_or(url.as_str(), |(base, _)| base);
+        if let Some(&original) = first.get(key) {
+            copies.push((index, original));
+        } else {
+            first.insert(key, index);
+            unique.push(index);
         }
-    });
-
-    let settled = join_all(futs).await;
-    let mut pages = Vec::with_capacity(settled.len());
-
-    for item in settled {
-        let (url, res) = item?;
-        match res {
-            Ok(outcome) => pages.push(outcome_to_page(outcome)),
+    }
+    let mut pending = stream::iter(unique)
+        .map(|index| {
+            let url = &urls[index];
+            let opts = opts.clone();
+            async move {
+                let result = fetch_page(service, url, opts, cx).await;
+                (index, url, result)
+            }
+        })
+        .buffer_unordered(conc);
+    let mut pages = vec![PageResult::default(); urls.len()];
+    while let Some((index, url, result)) = cx.wait_for(pending.next()).await? {
+        pages[index] = match result {
+            Ok(outcome) => outcome_to_page(outcome),
             Err(e @ FsmError::BudgetExceeded(_)) => return Err(e),
             Err(e @ FsmError::Timeout(0)) if cx.cancel.is_cancelled() => return Err(e),
             Err(e) => {
                 tracing::warn!("fetchBatch entry failed for {url}: {e}");
                 let mut placeholder =
-                    PageResult::new(&url, "", format!("[fetch failed: {e}]"), FetchMethod::Http);
+                    PageResult::new(url, "", format!("[fetch failed: {e}]"), FetchMethod::Http);
                 placeholder.retrieved_at = now_rfc3339();
-                pages.push(placeholder);
+                placeholder
             }
-        }
+        };
     }
-
+    for (index, original) in copies {
+        pages[index] = pages[original].clone();
+    }
     Ok(pages)
 }

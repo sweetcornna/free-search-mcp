@@ -3,6 +3,7 @@
 
 use crate::assembly::{
     PREWARM_TARGETS, assemble_live_for_transport, assemble_services, build_registry,
+    configure_rate_limits,
 };
 use crate::http::serve_http;
 use crate::mcp::{AppServer, AskToolInput, TransportKind};
@@ -11,11 +12,13 @@ use fsm_agent::login as agent_login;
 use fsm_agent::oauth::OAuthManager;
 use fsm_catalog::CatalogService;
 use fsm_core::{
-    AskMode, Availability, CallCx, CatalogQuery, Config, FetchOpts, FetchOutcome, Freshness,
-    FsmError, NetClient, NullStore, Registry, Source, SourceDeps, SrcCx, SrcOutput, StoreApi,
+    AskMode, AuthMode, Availability, CallCx, CatalogQuery, Config, FetchOpts, FetchOutcome,
+    Freshness, FsmError, NetClient, NullStore, Registry, Source, SourceDeps, SrcCx, SrcOutput,
+    StoreApi,
 };
 use fsm_net::{HttpClient, default_lookup, ssrf::CANARY_HOSTS};
 use fsm_search::eval_replay;
+use futures::{StreamExt, stream};
 use rmcp::ServiceExt;
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
@@ -230,14 +233,14 @@ pub struct ProbeArgs {
     pub scope: Option<String>,
 
     /// Override query string used for search probes.
-    #[arg(long, default_value = "rust programming language")]
-    pub query: String,
+    #[arg(long)]
+    pub query: Option<String>,
 
     /// Result limit passed to search probes.
-    #[arg(long, default_value_t = 3)]
-    pub limit: u32,
+    #[arg(long, value_parser = clap::value_parser!(u32).range(1..))]
+    pub limit: Option<u32>,
 
-    /// Skip sources that require an API key (`NeedsKey`).
+    /// Skip operations that require an API key or a sign-in.
     #[arg(long)]
     pub keyless_only: bool,
 
@@ -259,7 +262,7 @@ pub struct SourcesArgs {
     #[arg(long)]
     pub capability: Option<String>,
 
-    /// Show only keyless sources.
+    /// Show only operations that work without an API key or a sign-in.
     #[arg(long)]
     pub keyless_only: bool,
 
@@ -843,16 +846,10 @@ async fn run_doctor(cfg: Arc<Config>, args: &DoctorArgs) -> ExitCode {
         return ExitCode::from(EXIT_INCONCLUSIVE);
     }
 
-    let mut all_ok = true;
-    let mut probe_results = Vec::new();
-    for id in &args.probes {
-        let outcome =
-            probe_one_source(&services.registry, &cfg, id, "rust programming language", 3).await;
-        if !outcome.ok {
-            all_ok = false;
-        }
-        probe_results.push(outcome);
-    }
+    configure_rate_limits(&http, &services.registry, &cfg);
+    let probe_results =
+        probe_sources(&services.registry, &cfg, &args.probes, None, None, false).await;
+    let mut all_ok = probe_results.iter().all(|result| result.ok);
 
     let mut fetch_report: Option<Value> = None;
     if let Some(url) = &args.fetch {
@@ -975,6 +972,7 @@ struct ProbeResult {
     op: String,
     ok: bool,
     skipped_needs_key: bool,
+    skipped_login: bool,
     items: usize,
     elapsed_ms: u64,
     error: Option<String>,
@@ -987,6 +985,7 @@ impl ProbeResult {
             "op": self.op,
             "ok": self.ok,
             "skipped_needs_key": self.skipped_needs_key,
+            "skipped_login": self.skipped_login,
             "items": self.items,
             "elapsed_ms": self.elapsed_ms,
             "error": self.error,
@@ -1005,81 +1004,140 @@ fn count_src_output(out: &SrcOutput) -> usize {
     }
 }
 
+async fn probe_sources(
+    reg: &Registry,
+    cfg: &Config,
+    targets: &[String],
+    query: Option<&str>,
+    limit: Option<u32>,
+    keyless_only: bool,
+) -> Vec<ProbeResult> {
+    // Use the same fan-out as a batch of source.call operations. Keep the CLI
+    // output in argument order even if the fastest sources answer first.
+    let mut completed: Vec<_> = stream::iter(targets.iter().enumerate())
+        .map(|(index, id)| async move {
+            let result = probe_one_source(reg, cfg, id, query, limit, keyless_only).await;
+            (index, result)
+        })
+        .buffer_unordered(fsm_script::DEFAULT_MAX_CONCURRENCY)
+        .collect()
+        .await;
+    completed.sort_unstable_by_key(|(index, _)| *index);
+    completed.into_iter().map(|(_, result)| result).collect()
+}
+
 async fn probe_one_source(
     reg: &Registry,
     cfg: &Config,
     id: &str,
-    default_query: &str,
-    default_limit: u32,
+    query: Option<&str>,
+    limit: Option<u32>,
+    keyless_only: bool,
 ) -> ProbeResult {
-    let started = Instant::now();
-    let Some(src) = reg.get(id) else {
-        return ProbeResult {
-            id: id.to_owned(),
-            op: "search".to_owned(),
-            ok: false,
-            skipped_needs_key: false,
-            items: 0,
-            elapsed_ms: 0,
-            error: Some(format!("unknown source {id:?}")),
-        };
+    let mut result = ProbeResult {
+        id: id.to_owned(),
+        op: "search".to_owned(),
+        ok: false,
+        skipped_needs_key: false,
+        skipped_login: false,
+        items: 0,
+        elapsed_ms: 0,
+        error: None,
     };
-
-    if let Availability::NeedsKey { env } = src.availability(cfg) {
-        return ProbeResult {
-            id: id.to_owned(),
-            op: "search".to_owned(),
-            ok: false,
-            skipped_needs_key: true,
-            items: 0,
-            elapsed_ms: 0,
-            error: Some(format!("needs key ({env})")),
-        };
+    let src = match reg.resolve_source(id) {
+        Ok(src) => src,
+        Err(e) => {
+            result.error = Some(e.to_string());
+            return result;
+        }
+    };
+    let decl = src.decl();
+    if keyless_only && decl.auth == AuthMode::Login {
+        result.skipped_login = true;
+        result.error = Some(format!("requires login ({})", decl.id));
+        return result;
+    }
+    match src.availability(cfg) {
+        Availability::NeedsKey { env } => {
+            result.skipped_needs_key = true;
+            result.error = Some(format!("needs key ({env})"));
+            return result;
+        }
+        Availability::Disabled(reason) => {
+            result.error = Some(reason);
+            return result;
+        }
+        _ => {}
     }
 
-    let decl = src.decl();
-    let (op, params, min_results) =
-        if let Some(op_decl) = decl.ops.iter().find(|o| o.probe.is_some()) {
-            let p = op_decl.probe.as_ref().expect("checked");
-            (op_decl.name.clone(), p.params.clone(), p.min_results.max(1))
-        } else {
-            (
-                "search".to_owned(),
-                json!({"query": default_query, "limit": default_limit}),
-                1usize,
-            )
-        };
+    // A mixed-auth source (e.g. Census) can expose a public metadata probe
+    // after a keyed primary operation. Avoid choosing an unusable operation.
+    let allow_key = !keyless_only
+        && decl
+            .key_envs()
+            .iter()
+            .all(|name| cfg.api_key(name).is_some());
+    let probes = decl
+        .ops
+        .iter()
+        .filter_map(|op| op.probe.as_ref().map(|p| (op, p)));
+    let chosen = probes
+        .filter(|(op, _)| allow_key || !decl.requires_auth(op))
+        .min_by_key(|(op, _)| op.name != "search");
+    let (mut params, mut min_results) = if let Some((op, probe)) = chosen {
+        result.op.clone_from(&op.name);
+        (probe.params.clone(), probe.min_results.max(1))
+    } else {
+        if decl.ops.iter().any(|op| op.probe.is_some())
+            || (!allow_key && decl.op("search").is_some_and(|op| decl.requires_auth(op)))
+        {
+            result.skipped_needs_key = true;
+            result.error = Some(format!(
+                "needs key ({})",
+                decl.key_env().unwrap_or_default()
+            ));
+            return result;
+        }
+        let mut params = json!({"query": "rust programming language"});
+        if let Some(n) = decl.result_limit("search", 3) {
+            params["limit"] = json!(n);
+        }
+        (params, 1)
+    };
+    if result.op == "search" {
+        if let Some(q) = query {
+            params["query"] = json!(q);
+            min_results = 1;
+        }
+        if let Some(n) = limit.and_then(|limit| decl.result_limit("search", limit)) {
+            params["limit"] = json!(n);
+            min_results = min_results.min(n as usize);
+        }
+    }
 
+    let started = Instant::now();
     let timeout = Duration::from_millis(decl.limits.timeout_ms.clamp(3_000, 15_000));
     let cx = SrcCx::from_config(cfg, CancellationToken::new(), timeout);
-    match src.call(&op, params, &cx).await {
-        Ok(out) => {
-            let items = count_src_output(&out);
-            let ok = items >= min_results;
-            ProbeResult {
-                id: id.to_owned(),
-                op,
-                ok,
-                skipped_needs_key: false,
-                items,
-                elapsed_ms: started.elapsed().as_millis() as u64,
-                error: if ok {
-                    None
-                } else {
-                    Some(format!("got {items} items, expected >= {min_results}"))
-                },
+    let call = src.call(&result.op, params, &cx);
+    match tokio::time::timeout(timeout, call).await {
+        Ok(Ok(out)) => {
+            result.items = count_src_output(&out);
+            result.ok = result.items >= min_results;
+            if !result.ok {
+                result.error = Some(format!(
+                    "got {} items, expected >= {min_results}",
+                    result.items
+                ));
             }
         }
-        Err(e) => ProbeResult {
-            id: id.to_owned(),
-            op,
-            ok: false,
-            skipped_needs_key: false,
-            items: 0,
-            elapsed_ms: started.elapsed().as_millis() as u64,
-            error: Some(e.to_string()),
-        },
+        Ok(Err(e)) => result.error = Some(e.to_string()),
+        Err(_) => {
+            cx.cancel.cancel();
+            result.error = Some(FsmError::Timeout(timeout.as_millis() as u64).to_string());
+        }
     }
+    result.elapsed_ms = started.elapsed().as_millis() as u64;
+    result
 }
 
 #[allow(clippy::print_stdout)]
@@ -1092,7 +1150,7 @@ async fn run_probe(cfg: Arc<Config>, args: &ProbeArgs) -> ExitCode {
         }
     };
     let deps = SourceDeps::new(
-        http as Arc<dyn NetClient>,
+        http.clone() as Arc<dyn NetClient>,
         Arc::new(NullStore::new()),
         Arc::clone(&cfg),
     );
@@ -1104,6 +1162,7 @@ async fn run_probe(cfg: Arc<Config>, args: &ProbeArgs) -> ExitCode {
         }
     };
 
+    configure_rate_limits(&http, &reg, &cfg);
     let targets: Vec<String> = if !args.sources.is_empty() {
         args.sources.clone()
     } else if let Some(scope) = &args.scope {
@@ -1123,21 +1182,21 @@ async fn run_probe(cfg: Arc<Config>, args: &ProbeArgs) -> ExitCode {
         return ExitCode::FAILURE;
     }
 
-    let mut results = Vec::with_capacity(targets.len());
-    let mut failed = 0usize;
-    let mut passed = 0usize;
-    let mut skipped = 0usize;
-    for id in &targets {
-        let r = probe_one_source(&reg, &cfg, id, &args.query, args.limit).await;
-        if r.skipped_needs_key && args.keyless_only {
-            skipped += 1;
-        } else if r.ok {
-            passed += 1;
-        } else {
-            failed += 1;
-        }
-        results.push(r);
-    }
+    let results = probe_sources(
+        &reg,
+        &cfg,
+        &targets,
+        args.query.as_deref(),
+        args.limit,
+        args.keyless_only,
+    )
+    .await;
+    let skipped = results
+        .iter()
+        .filter(|r| args.keyless_only && (r.skipped_needs_key || r.skipped_login))
+        .count();
+    let passed = results.iter().filter(|r| r.ok).count();
+    let failed = results.len() - passed - skipped;
 
     if args.json {
         let payload = json!({
@@ -1156,6 +1215,8 @@ async fn run_probe(cfg: Arc<Config>, args: &ProbeArgs) -> ExitCode {
                 "OK"
             } else if r.skipped_needs_key {
                 "NEEDS_KEY"
+            } else if r.skipped_login {
+                "LOGIN"
             } else {
                 "FAIL"
             };
@@ -1234,7 +1295,7 @@ async fn run_sources(cfg: Arc<Config>, args: &SourcesArgs) -> ExitCode {
     q.group = args.group.clone();
     q.capability = args.capability.clone();
     q.keyless_only = args.keyless_only;
-    q.limit = args.limit.clamp(1, 500);
+    q.limit = args.limit.max(1);
 
     match catalog.search(q).await {
         Ok(hits) => {

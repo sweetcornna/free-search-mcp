@@ -1,0 +1,29 @@
+{
+  "version": 1,
+  "source": "vam_collections",
+  "op": "search",
+  "recordedAt": "2026-12-31T09:25:29Z",
+  "exchanges": [
+    {
+      "request": {
+        "method": "GET",
+        "url": "https://api.vam.ac.uk/v2/objects/search?cluster_size=1&page_size=2&q=porcelain",
+        "headersSubset": {
+          "accept": "application/json"
+        },
+        "bodySha256": null
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "content-type",
+            "application/json"
+          ]
+        ],
+        "bodyText": "{\"info\":{\"version\":\"2.0\",\"record_count\":28323,\"record_count_exact\":true,\"parameters\":{},\"page_size\":2,\"pages\":4985,\"page\":1,\"image_count\":44132},\"records\":[{\"systemNumber\":\"O1372418\",\"accessionNumber\":\"FE.9-2018\",\"objectType\":\"Porcelain paper\",\"availableToBook\":true,\"_currentLocation\":{\"id\":\"THES376597\",\"displayName\":\"In Store\",\"type\":\"storage\",\"site\":\"ES\",\"onDisplay\":false,\"detail\":{\"free\":\"\",\"case\":\"\",\"shelf\":\"\",\"box\":\"\"}},\"_primaryTitle\":\"La Citta' Blu 2016-01\",\"_primaryMaker\":{\"name\":\"Park, Sohyoung\",\"association\":\"artist\"},\"_primaryImageId\":null,\"_primaryDate\":\"2016\",\"_primaryPlace\":\"South Korea\",\"_warningTypes\":[],\"_images\":{}},{\"systemNumber\":\"O1260991\",\"accessionNumber\":\"C.104-1972\",\"objectType\":\"Fragment\",\"availableToBook\":true,\"_currentLocation\":{\"id\":\"THES379485\",\"displayName\":\"In Store\",\"type\":\"storage\",\"site\":\"ES\",\"onDisplay\":false,\"detail\":{\"free\":\"\",\"case\":\"\",\"shelf\":\"\",\"box\":\"\"}},\"_primaryTitle\":\"\",\"_primaryMaker\":{\"name\":\"Caughley Porcelain Factory\",\"association\":\"manufacturers\"},\"_primaryImageId\":\"2019MC4782\",\"_primaryDate\":\"19th century\",\"_primaryPlace\":\"England\",\"_warningTypes\":[],\"_images\":{\"_primary_thumbnail\":\"https://framemark.vam.ac.uk/collections/2019MC4782/full/!100,100/0/default.jpg\",\"_iiif_image_base_url\":\"https://framemark.vam.ac.uk/collections/2019MC4782/\",\"_iiif_presentation_url\":\"https://iiif.vam.ac.uk/collections/O1260991/manifest.json\",\"imageResolution\":\"high\"}}],\"clusters\":{\"venue\":{\"other_terms_record_count\":0,\"terms\":[{\"id\":\"VA\",\"value\":\"V&A South Kensington\",\"count\":0,\"count_max_error\":0,\"childTerms\":[]},{\"id\":\"ES\",\"value\":\"V&A East Storehouse\",\"count\":0,\"count_max_error\":0,\"childTerms\":[]},{\"id\":\"EM\",\"value\":\"V&A East Museum\",\"count\":0,\"count_max_error\":0,\"childTerms\":[]},{\"id\":\"WED\",\"value\":\"V&A Wedgwood Collection\",\"count\":0,\"count_max_error\":0,\"childTerms\":[]},{\"id\":\"YVA\",\"value\":\"Young V&A\",\"count\":0,\"count_max_error\":0,\"childTerms\":[]},{\"id\":\"dundee\",\"value\":\"V&A Dundee\",\"count\":0,\"count_max_error\":0,\"childTerms\":[]}]},\"gallery\":{\"other_terms_record_count\":10047,\"terms\":[{\"id\":\"VA\",\"value\":\"V&A South Kensington\",\"count\":0,\"depth\":0,\"count_max_error\":0,\"childTerms\":[{\"id\":\"THES49874\",\"value\":\"Ceramics, Room 139, The Curtain Foundation Gallery\",\"count\":9363,\"depth\":1,\"count_max_error\":0,\"childTerms\":[]},{\"id\":\"THES49876\",\"value\":\"Ceramics, Room 137, The Curtain Foundation Gallery\",\"count\":2759,\"depth\":1,\"count_max_error\":0,\"childTerms\":[]}]}]},\"category\":{\"other_terms_record_count\":5911,\"terms\":[{\"id\":\"THES48982\",\"value\":\"Ceramics\",\"count\":23774,\"count_max_error\":0,\"childTerms\":[]}]},\"object_type\":{\"other_terms_record_count\":10740,\"terms\":[{\"id\":\"Vase\",\"value\":\"Vase\",\"count\":2189,\"count_max_error\":0,\"childTerms\":[]}]},\"collection\":{\"other_terms_record_count\":0,\"terms\":[{\"id\":\"THES48594\",\"value\":\"Ceramics Collection\",\"count\":15073,\"count_max_error\":0,\"childTerms\":[]}]},\"place\":{\"other_terms_record_count\":8840,\"terms\":[{\"id\":\"x32230\",\"value\":\"Jingdezhen\",\"count\":3348,\"count_max_error\":0,\"childTerms\":[]}]},\"style\":{\"other_terms_record_count\":2684,\"terms\":[{\"id\":\"AAT18478\",\"value\":\"Qing\",\"count\":1740,\"count_max_error\":0,\"childTerms\":[]}]},\"material\":{\"other_terms_record_count\":4769,\"terms\":[{\"id\":\"AAT10662\",\"value\":\"porcelain\",\"count\":13407,\"count_max_error\":0,\"childTerms\":[]}]},\"technique\":{\"other_terms_record_count\":5599,\"terms\":[{\"id\":\"AAT54216\",\"value\":\"painting (image-making)\",\"count\":7931,\"count_max_error\":0,\"childTerms\":[]}]},\"person\":{\"other_terms_record_count\":5620,\"terms\":[{\"id\":\"A1848\",\"value\":\"Unknown\",\"count\":7963,\"count_max_error\":0,\"childTerms\":[]}]},\"organisation\":{\"other_terms_record_count\":5878,\"terms\":[{\"id\":\"A9260\",\"value\":\"Worcester porcelain factory\",\"count\":1345,\"count_max_error\":0,\"childTerms\":[]}]}}}",
+        "bodyB64": null
+      }
+    }
+  ]
+}

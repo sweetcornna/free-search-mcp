@@ -1,0 +1,72 @@
+id = "pub_dev"
+name = "Dart and Flutter Packages"
+summary = "Official pub.dev registry for Dart and Flutter package discovery, latest stable releases and SDK requirements."
+aliases = ["pub.dev", "pubdev", "dart packages", "flutter packages", "Flutter 插件"]
+home_url = "https://pub.dev/"
+tier = 1
+scopes = ["code"]
+caps = ["search", "lookup"]
+transport = "plain"
+pool_role = "scope_only"
+limits = { rps = 2.0, burst = 4, concurrency = 2, timeout_ms = 6000, cache_ttl_s = 21600, host_bucket = "pub.dev" }
+
+[op.search]
+summary = "Search pub.dev for package names and links to their API documentation."
+method = "GET"
+url = "https://pub.dev/api/search"
+headers = { Accept = "application/json" }
+response = "json"
+returns = "records"
+probe = { params = { query = "http", limit = 3 }, min_results = 2, fixture = "fixtures/w6a/pub_dev/search/default.json" }
+examples = ['source.call("pub_dev.search", { query: "http", limit: 3 })']
+
+[op.search.params]
+query = { type = "string", required = true, to = "q", doc = "Dart or Flutter package keywords, e.g. http or sdk:flutter" }
+limit = { type = "int", default = 10, min = 1, max = 10, in = "none", doc = "Maximum results to return" }
+page = { type = "int", min = 1, doc = "One-based result page of up to 10 packages" }
+
+[op.search.map]
+items = '''.packages[:$p.limit][] | select(.package) | {
+  name: .package,
+  url: ("https://pub.dev/packages/" + .package),
+  docsUrl: ("https://pub.dev/documentation/" + .package + "/latest/")
+}'''
+hit = '''{
+  title: .name,
+  url,
+  snippet: ("Dart API documentation: " + .docsUrl)
+}'''
+
+[op.package]
+summary = "Get a package's latest stable release, SDK requirements and source repository."
+method = "GET"
+url = "https://pub.dev/api/packages/{name}"
+headers = { Accept = "application/json" }
+response = "json"
+returns = "records"
+probe = { params = { name = "http_parser" }, min_results = 1, fixture = "fixtures/w6a/pub_dev/package/default.json" }
+examples = ['source.call("pub_dev.package", { name: "http_parser" })']
+
+[op.package.params]
+name = { type = "string", required = true, in = "path", doc = "Exact package name returned by pub_dev.search" }
+
+[op.package.map]
+items = '''select(.name and .latest) | {
+  name,
+  version: .latest.version,
+  published: (.latest.published | parse_date),
+  description: (.latest.pubspec.description // "" | collapse_ws),
+  environment: .latest.pubspec.environment,
+  repository: .latest.pubspec.repository,
+  url: ("https://pub.dev/packages/" + .name)
+}'''
+hit = '''{
+  title: (.name + " " + .version),
+  url,
+  snippet: ([(.name + " " + .version),
+    (if .environment.sdk then "Dart SDK " + (.environment.sdk | tostring) else empty end),
+    (if .environment.flutter then "Flutter " + (.environment.flutter | tostring) else empty end),
+    .description] | map(select(. != "")) | join(" · ")),
+  date: .published,
+  dateSource: "api"
+}'''

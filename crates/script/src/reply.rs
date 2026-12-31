@@ -10,6 +10,7 @@ use fsm_core::text::{estimate_tokens, shrink_json, truncate_to_tokens};
 use fsm_core::{BinaryHandle, FsmError, RenderKind, StoreApi};
 use regex::Regex;
 use serde_json::Value;
+use std::borrow::Cow;
 use std::sync::LazyLock;
 
 /// Markdown renderers (`fsm-surface`), consulted only for values that passed
@@ -18,6 +19,13 @@ pub trait Renderer: Send + Sync {
     /// Markdown for `value` (the fsm-core type of `kind`), or `None` to fall
     /// back to compact JSON.
     fn render(&self, kind: RenderKind, value: &Value) -> Option<String>;
+
+    /// Use the full result for overflow detection, then fit the visible sections
+    /// to the caller's budget. Simple renderers can rely on the final text cut.
+    fn render_result(&self, value: &ExecValue, _max_tokens: usize) -> Option<String> {
+        let (kind, input) = value.render_input()?;
+        self.render(kind, &input)
+    }
 }
 
 /// Renders nothing: every result is shown as JSON.
@@ -108,7 +116,11 @@ static DELIMITER: LazyLock<Regex> = LazyLock::new(|| {
 /// text, so the only real delimiters in a reply are the host's: `[` `]`
 /// become fullwidth `［` `］` (still valid inside JSON strings).
 pub fn escape_delimiters(text: &str) -> String {
-    DELIMITER.replace_all(text, "${1}［${2}］").into_owned()
+    escaped_text(text).into_owned()
+}
+
+fn escaped_text(text: &str) -> Cow<'_, str> {
+    DELIMITER.replace_all(text, "${1}［${2}］")
 }
 
 /// Compose the tool result for `outcome`. Writes the overflow entry through
@@ -144,67 +156,57 @@ pub async fn compose_reply(
             return reply;
         }
     };
-    let rendered = match value {
-        ExecValue::Undefined => Rendered::Undefined(
-            "undefined (the script returned no value; end it with `return <value>` or pass a single expression)"
-                .to_owned(),
+    let mut json = None;
+    let rendered: Cow<'_, str> = match value {
+        ExecValue::Undefined => Cow::Borrowed(
+            "undefined (the script returned no value; end it with `return <value>` or pass a single expression)",
         ),
-        ExecValue::Text(s) => Rendered::Text(escape_delimiters(s)),
-        ExecValue::Json(v) => Rendered::Json(v.clone()),
-        ExecValue::Tagged { .. } => {
-            match value.render_input().and_then(|(k, v)| renderer.render(k, &v)) {
-                Some(md) => Rendered::Text(escape_delimiters(&md)),
-                None => Rendered::Json(value.raw_json()),
+        ExecValue::Text(s) => Cow::Borrowed(s),
+        ExecValue::Json(raw) | ExecValue::Tagged { value: raw, .. } => {
+            if let Some(md) = renderer.render_result(value, usize::MAX) {
+                Cow::Owned(md)
+            } else {
+                json = Some(raw);
+                Cow::Owned(serde_json::to_string(raw).unwrap_or_default())
             }
         }
         ExecValue::Image { meta, handle } => {
             reply.parts.push(ReplyPart::Image(handle.clone()));
-            let text = renderer
-                .render(RenderKind::InlineImage, meta)
-                .unwrap_or_else(|| serde_json::to_string(meta).unwrap_or_default());
-            Rendered::Text(escape_delimiters(&text))
+            Cow::Owned(
+                renderer
+                    .render(RenderKind::InlineImage, meta)
+                    .unwrap_or_else(|| serde_json::to_string(meta).unwrap_or_default()),
+            )
         }
     };
-    let mut text = match rendered {
-        Rendered::Undefined(s) => cut_text(&s, full_budget).0,
-        Rendered::Text(escaped) if estimate_tokens(&escaped) <= full_budget => escaped,
-        Rendered::Text(escaped) => {
-            reply.truncated = true;
-            let footer = format!(
-                "\n--- TRUNCATED [{nonce}] ---\n{}",
-                save_overflow(value, store, &nonce, &mut reply.overflow_key).await
-            );
-            let body_budget = full_budget.saturating_sub(estimate_tokens(&footer));
-            let (mut body, _) = cut_text(&escaped, body_budget);
-            body.push_str(&footer);
-            body
+    let escaped = escaped_text(&rendered);
+    let mut text = if estimate_tokens(&escaped) <= full_budget {
+        match escaped {
+            Cow::Owned(text) => text,
+            Cow::Borrowed(_) => rendered.into_owned(),
         }
-        Rendered::Json(v) => {
-            let escaped = escape_delimiters(&serde_json::to_string(&v).unwrap_or_default());
-            if estimate_tokens(&escaped) <= full_budget {
-                escaped
-            } else {
-                reply.truncated = true;
-                let footer = format!(
-                    "\n--- TRUNCATED [{nonce}] ---\n{}",
-                    save_overflow(value, store, &nonce, &mut reply.overflow_key).await
-                );
-                let body_budget = full_budget.saturating_sub(estimate_tokens(&footer));
-                let mut body = cut_json_escaped(&v, body_budget);
-                body.push_str(&footer);
-                body
-            }
-        }
+    } else if matches!(value, ExecValue::Undefined) {
+        cut_text(&escaped, full_budget).0
+    } else {
+        reply.truncated = true;
+        // Preserve the original data, including fields omitted from Markdown.
+        let encoded = json.map(|_| rendered.as_ref());
+        let notice = save_overflow(value, encoded, store, &nonce, &mut reply.overflow_key).await;
+        let footer = format!("\n--- TRUNCATED [{nonce}] ---\n{notice}");
+        let budget = full_budget.saturating_sub(estimate_tokens(&footer));
+        let mut body = if let Some(raw) = json {
+            cut_json_escaped(raw, budget)
+        } else if let Some(fitted) = renderer.render_result(value, budget) {
+            cut_text(&escaped_text(&fitted), budget).0
+        } else {
+            cut_text(&escaped, budget).0
+        };
+        body.push_str(&footer);
+        body
     };
     text.push_str(&console);
     reply.parts.push(ReplyPart::Text(text));
     reply
-}
-
-enum Rendered {
-    Undefined(String),
-    Text(String),
-    Json(Value),
 }
 
 fn cut_text(text: &str, budget: usize) -> (String, bool) {
@@ -249,21 +251,35 @@ fn prefix_fitting_json_string(s: &str, max_json_bytes: usize) -> &str {
 
 async fn save_overflow(
     value: &ExecValue,
+    encoded: Option<&str>,
     store: &dyn StoreApi,
     nonce: &str,
     key_out: &mut Option<String>,
 ) -> String {
-    let raw = value.raw_json();
-    let json = serde_json::to_string(&raw).unwrap_or_default();
-    let tokens = estimate_tokens(&json);
+    let raw = match value {
+        ExecValue::Json(v) | ExecValue::Tagged { value: v, .. } => Cow::Borrowed(v),
+        ExecValue::Image { meta, .. } => Cow::Borrowed(meta),
+        _ => Cow::Owned(value.raw_json()),
+    };
+    let json = match encoded {
+        Some(text) => Cow::Borrowed(text),
+        None => Cow::Owned(serde_json::to_string(raw.as_ref()).unwrap_or_default()),
+    };
     let key = format!("exec:{}", new_exec_id());
     let (stored, partial, kept_bytes) = if json.len() <= OVERFLOW_BYTES {
         (raw, false, json.len())
     } else {
         let prefix = prefix_fitting_json_string(&json, OVERFLOW_BYTES);
-        (Value::String(prefix.to_owned()), true, prefix.len())
+        (
+            Cow::Owned(Value::String(prefix.to_owned())),
+            true,
+            prefix.len(),
+        )
     };
-    match store.kv_put("", &key, &stored, OVERFLOW_TTL_S).await {
+    match store
+        .kv_put("", &key, stored.as_ref(), OVERFLOW_TTL_S)
+        .await
+    {
         Ok(()) => {
             *key_out = Some(key.clone());
             if partial {
@@ -273,6 +289,7 @@ async fn save_overflow(
                     json.len() as f64 / (1 << 20) as f64
                 )
             } else {
+                let tokens = estimate_tokens(&json);
                 format!(
                     "Full result saved [{nonce}]: cache.get(\"{key}\") returns the raw JSON (~{tokens} tokens), kept 24 h."
                 )

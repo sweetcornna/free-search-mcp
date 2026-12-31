@@ -10,29 +10,35 @@
 //!    results cleanly on timeout.
 
 use crate::passage::{
-    CandidateDoc, PassageTokenizer, is_near_duplicate, select_passages,
-    unescape_markdown_punctuation,
+    CandidateDoc, PassageTokenizer, is_near_duplicate, rank_passages, unescape_markdown_punctuation,
 };
 use fsm_core::ext::w7::is_builtin_agent_engine;
-use fsm_core::url_canon::{host_of, normalize_url};
+use fsm_core::url_canon::{host_of, url_key};
 use fsm_core::{
-    AskOpts, AskPassage, AskResponse, AskSource, Availability, CallCx, Config, FetchApi, FetchOpts,
-    FetchOutcome, FsmError, Hit, PageResult, Registry, SearchApi, SearchRequest, SearchResponse,
-    Source, SrcCx, SrcOutput,
+    AskOpts, AskPassage, AskResponse, AskSource, CallCx, Config, FetchApi, FetchOpts, FetchOutcome,
+    FsmError, Hit, HitKind, PageResult, Registry, SearchApi, SearchRequest, SearchResponse, SrcCx,
+    SrcOutput,
+};
+use fsm_engines_claims::appstore::app_name;
+use fsm_engines_claims::facts::{
+    clip_query, ecosystem_hints, find_ascii_letter_bounded, package_matches, runtime_products,
+    version_package_names,
 };
 use fsm_extract::research::compute_date_note;
+pub use fsm_search::plan::DIRECT_CLAIM_THRESHOLD;
+use fsm_search::{filters, kernel, locale, plan};
+use futures::FutureExt;
+use futures::future::join_all;
 use futures::stream::{FuturesUnordered, StreamExt};
 use jiff::Timestamp;
 use serde_json::{Value, json};
 use std::collections::HashSet;
-use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::panic::AssertUnwindSafe;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 /// Default hard deadline for fast `ask` (~8 s per ruling R5).
 pub const DEFAULT_FAST_DEADLINE: Duration = Duration::from_secs(8);
-/// Direct claimant score threshold (RULINGS R1).
-pub const DIRECT_CLAIM_THRESHOLD: f32 = 0.8;
 /// Target web search result count for fast mode.
 pub const FAST_SEARCH_LIMIT: u32 = 8;
 /// Number of top search result URLs read in parallel.
@@ -100,295 +106,212 @@ pub async fn run_fast_ask(
     }
 
     let started = Instant::now();
-    let total_budget = fast_cfg
-        .hard_deadline
-        .min(cx.remaining().max(Duration::from_millis(50)));
+    let total_budget = fast_cfg.hard_deadline.min(cx.remaining());
     let deadline = started + total_budget;
-
-    // 1. Direct-answer claimant shortcut (RULINGS R1: score >= 0.8), unless caller constrained domains.
-    if opts.domains.is_empty()
-        && let Some(direct) = try_direct_claimants(
-            q,
-            opts.lang.as_deref(),
-            registry,
-            cfg,
-            fast_cfg,
-            deadline,
-            cx,
-        )
-        .await
-    {
-        let mut resp = direct;
-        resp.elapsed_ms = started.elapsed().as_millis() as u64;
-        return Ok(FastEvidence {
-            response: resp,
+    let mut resp = AskResponse::new(q, "fast");
+    let timed_out = |mut response: AskResponse, reason: &str| {
+        response.retrieved_at = now_utc_rfc3339();
+        response.elapsed_ms = started.elapsed().as_millis() as u64;
+        response.partial = true;
+        response.notes.push(reason.to_owned());
+        FastEvidence {
+            response,
             search: None,
             pages: Vec::new(),
-        });
-    }
-
-    // 2. Web search (~8 results, short deadline).
-    let remaining_for_search = deadline
-        .saturating_duration_since(Instant::now())
-        .min(fast_cfg.search_timeout);
-
-    if remaining_for_search.is_zero() || cx.cancel.is_cancelled() {
-        let mut resp = AskResponse::new(q, "fast");
-        resp.retrieved_at = now_utc_rfc3339();
-        resp.elapsed_ms = started.elapsed().as_millis() as u64;
-        resp.partial = true;
-        resp.notes
-            .push("Deadline exceeded before search could complete.".to_owned());
-        return Ok(FastEvidence {
-            response: resp,
-            search: None,
-            pages: Vec::new(),
-        });
-    }
-
-    let mut req = SearchRequest::new(q);
-    req.scope = "web".to_owned();
-    req.limit = FAST_SEARCH_LIMIT;
-    req.freshness = opts.freshness;
-    req.lang = opts.lang.clone();
-    req.domains = (!opts.domains.is_empty()).then(|| opts.domains.clone());
-
-    let search_cx = sub_call_cx(cx, Instant::now() + remaining_for_search);
-    // Give the outer timeout a small slack over `search_cx`'s deadline so the search
-    // kernel can finish fusing its partial results cleanly instead of being dropped
-    // on the exact same millisecond tick.
-    let outer_search_timeout = (remaining_for_search + Duration::from_millis(250))
-        .min(deadline.saturating_duration_since(Instant::now()));
-    let search_res =
-        tokio::time::timeout(outer_search_timeout, search.search(req, &search_cx)).await;
-
-    let mut notes = Vec::new();
-    let mut partial = false;
-    let search_resp = match search_res {
-        Ok(Ok(sr)) => sr,
-        Ok(Err(err)) => {
-            if matches!(err, FsmError::Timeout(_)) {
-                notes.push("Web search timed out; no results arrived in time.".to_owned());
-                let mut resp = AskResponse::new(q, "fast");
-                resp.retrieved_at = now_utc_rfc3339();
-                resp.elapsed_ms = started.elapsed().as_millis() as u64;
-                resp.partial = true;
-                resp.notes = notes;
-                return Ok(FastEvidence {
-                    response: resp,
-                    search: None,
-                    pages: Vec::new(),
-                });
-            }
-            return Err(err);
         }
-        Err(_) => {
-            let mut resp = AskResponse::new(q, "fast");
-            resp.retrieved_at = now_utc_rfc3339();
+    };
+
+    if cx.cancel.is_cancelled() {
+        return Err(FsmError::Timeout(0));
+    }
+    if opts.domains.is_empty() {
+        try_direct_claimants(&mut resp, opts, registry, cfg, fast_cfg, deadline, cx).await;
+        if !resp.passages.is_empty() {
             resp.elapsed_ms = started.elapsed().as_millis() as u64;
-            resp.partial = true;
-            resp.notes
-                .push("Web search exceeded the fast ask deadline.".to_owned());
             return Ok(FastEvidence {
                 response: resp,
                 search: None,
                 pages: Vec::new(),
             });
         }
+    }
+
+    // Keep the search kernel's deadline inside the outer timeout even if a slow
+    // direct lookup consumed most of the budget. This lets it merge partial hits.
+    let now = Instant::now();
+    let remaining = deadline.saturating_duration_since(now);
+    if remaining.is_zero() || fast_cfg.search_timeout.is_zero() {
+        return Ok(timed_out(
+            resp,
+            "Deadline exceeded before search could complete.",
+        ));
+    }
+    let grace = Duration::from_millis(250).min(remaining / 2);
+    let budget = fast_cfg.search_timeout.min(remaining - grace);
+    let search_cx = sub_call_cx(cx, now + budget);
+    let req = search_request(q, opts, FAST_SEARCH_LIMIT);
+    let search_res = tokio::select! {
+        biased;
+        () = cx.cancel.cancelled() => return Err(FsmError::Timeout(0)),
+        res = tokio::time::timeout_at((now + budget + grace).into(), search.search(req, &search_cx)) => res,
+    };
+    let mut search_resp = match search_res {
+        Ok(Ok(sr)) => sr,
+        Ok(Err(FsmError::Timeout(_))) | Err(_) => {
+            return Ok(timed_out(
+                resp,
+                "Web search timed out; no results arrived in time.",
+            ));
+        }
+        Ok(Err(err)) => return Err(err),
     };
 
-    // 3. Pick top N unique HTTP(S) URLs (canonicalized) and fetch them in parallel.
-    //    If an authoritative/reference page sits just below the top N (within top 6),
-    //    swap it in for the tail slot so official docs/references get full-page reading too.
-    let mut targets: Vec<(usize, Hit)> = Vec::new();
-    let mut seen_urls = HashSet::new();
-    for (idx, hit) in search_resp.results.iter().enumerate() {
-        let u = hit.url.trim();
-        let canon = normalize_url(u);
-        let key = if canon.is_empty() {
-            u.to_owned()
-        } else {
-            canon
-        };
-        if (u.starts_with("http://") || u.starts_with("https://")) && seen_urls.insert(key) {
-            targets.push((idx, hit.clone()));
-            if targets.len() >= fast_cfg.read_top_n {
-                break;
-            }
+    let hits = &mut search_resp.results;
+    // Search may also seat the same claimants after the direct lookup failed.
+    retain_matching_records(hits, q, &version_package_names(q));
+    let filters = filters::Filters::new(&opts.domains, opts.freshness);
+    let today = jiff::ZonedDateTime::now().date();
+    let mut targets = page_targets(hits, fast_cfg.read_top_n);
+    let mut pages = vec![None; hits.len()];
+    let mut excluded = HashSet::new();
+    let mut timed_out_fetches = 0;
+    let mut failed_fetches = 0;
+    // Reserve the final 150 ms for ranking. Count source-level timeouts as
+    // well as requests still in flight when the shared deadline expires.
+    let fetch_deadline = deadline - Duration::from_millis(150);
+    if fetch_deadline > Instant::now() {
+        let fetch_cx = sub_call_cx(cx, fetch_deadline);
+        let mut pending = FuturesUnordered::new();
+        for &rank in &targets {
+            let read = fetch.fetch(&hits[rank].url, FetchOpts::default(), &fetch_cx);
+            pending.push(async move { (rank, read.await) });
         }
-    }
-    if targets.len() >= 2 && fast_cfg.read_top_n >= 2 {
-        let is_auth_host = |url: &str| {
-            let h = host_of(url);
-            h.ends_with(".org")
-                || h.ends_with(".gov")
-                || h.ends_with(".edu")
-                || h.starts_with("docs.")
-                || h == "github.com"
-        };
-        if !targets.iter().any(|(_, h)| is_auth_host(&h.url)) {
-            for (idx, hit) in search_resp.results.iter().enumerate().take(6) {
-                let u = hit.url.trim();
-                let canon = normalize_url(u);
-                let key = if canon.is_empty() {
-                    u.to_owned()
-                } else {
-                    canon
-                };
-                if (u.starts_with("http://") || u.starts_with("https://"))
-                    && is_auth_host(u)
-                    && !seen_urls.contains(&key)
-                {
-                    targets.pop();
-                    targets.push((idx, hit.clone()));
-                    break;
-                }
-            }
-        }
-    }
-
-    // Reserve a tiny margin (150ms) for sentence-window ranking before the hard deadline.
-    let now = Instant::now();
-    let fetch_budget = deadline
-        .saturating_duration_since(now)
-        .saturating_sub(Duration::from_millis(150));
-
-    let mut fetched_slots: Vec<Option<PageResult>> = vec![None; targets.len()];
-    let mut timed_out_fetches = 0usize;
-
-    if !targets.is_empty() && !fetch_budget.is_zero() && !cx.cancel.is_cancelled() {
-        let fetch_deadline = Instant::now() + fetch_budget;
-        let mut futs = FuturesUnordered::new();
-        for (slot_idx, (_, hit)) in targets.iter().enumerate() {
-            let fetch = Arc::clone(fetch);
-            let url = hit.url.clone();
-            let fallback_title = hit.title.clone();
-            let sub_cx = sub_call_cx(cx, fetch_deadline);
-            futs.push(async move {
-                let res = fetch.fetch(&url, FetchOpts::default(), &sub_cx).await;
-                let page = match res {
-                    Ok(FetchOutcome::Page(mut p)) => {
-                        if p.title.trim().is_empty() {
-                            p.title = fallback_title;
-                        }
-                        Some(p)
-                    }
-                    _ => None,
-                };
-                (slot_idx, page)
-            });
-        }
-
-        let mut finished_count = 0usize;
-        let total_targets = targets.len();
         loop {
-            let rem = fetch_deadline.saturating_duration_since(Instant::now());
-            if rem.is_zero() || finished_count >= total_targets {
+            let next = tokio::select! {
+                biased;
+                () = cx.cancel.cancelled() => return Err(FsmError::Timeout(0)),
+                next = tokio::time::timeout_at(fetch_deadline.into(), pending.next()) => next,
+            };
+            let Ok(Some((rank, result))) = next else {
                 break;
-            }
-            match tokio::time::timeout(rem, futs.next()).await {
-                Ok(Some((slot_idx, maybe_page))) => {
-                    fetched_slots[slot_idx] = maybe_page;
-                    finished_count += 1;
+            };
+            match result {
+                Ok(FetchOutcome::Page(mut page)) => {
+                    if !filters.allows_url(&page.url)
+                        || filters.outside_window(page.published_date.as_deref(), today)
+                    {
+                        excluded.insert(url_key(&hits[rank].url));
+                        excluded.insert(url_key(&page.url));
+                        continue;
+                    }
+                    if page.title.trim().is_empty() {
+                        page.title.clone_from(&hits[rank].title);
+                    }
+                    pages[rank] = Some(page);
                 }
-                Ok(None) => break,
-                Err(_) => {
-                    timed_out_fetches = total_targets.saturating_sub(finished_count);
-                    break;
-                }
+                Err(FsmError::Timeout(_)) => timed_out_fetches += 1,
+                _ => failed_fetches += 1,
             }
         }
-    } else if !targets.is_empty() {
+        timed_out_fetches += pending.len();
+    } else {
         timed_out_fetches = targets.len();
     }
 
+    let notes = &mut resp.notes;
     if timed_out_fetches > 0 {
-        partial = true;
         notes.push(format!(
             "Timed out reading {timed_out_fetches} of {} pages within the {:.1}s budget; returning best passages from completed pages and search snippets.",
             targets.len(),
             total_budget.as_secs_f64()
         ));
     }
-
-    // 4. Build candidate documents from fetched pages + search snippets for CJK-aware passage ranking.
-    let mut candidates: Vec<CandidateDoc> = Vec::new();
-    let mut fetched_urls = HashSet::new();
-    let mut pages_vec: Vec<PageResult> = Vec::new();
-    let mut cache_ages: Vec<u64> = Vec::new();
-
-    if let Some(age) = search_resp.cache_age_s {
-        cache_ages.push(age);
+    if failed_fetches > 0 {
+        notes.push(format!(
+            "Could not read {failed_fetches} of {} pages; search snippets may be used.",
+            targets.len()
+        ));
     }
-
-    for ((rank, hit), maybe_page) in targets.iter().zip(fetched_slots.iter()) {
-        if let Some(page) = maybe_page {
-            if let Some(age) = page.cache_age_s {
-                cache_ages.push(age);
+    if !excluded.is_empty() {
+        // Drop both the original snippet and any alias of an excluded page
+        // before building fallback citations or the agent's seed evidence.
+        let before = hits.len();
+        for rank in (0..hits.len()).rev() {
+            if excluded.contains(&url_key(&hits[rank].url))
+                || pages[rank]
+                    .as_ref()
+                    .is_some_and(|p| excluded.contains(&url_key(&p.url)))
+            {
+                hits.remove(rank);
+                pages.remove(rank);
             }
-            fetched_urls.insert(canon_or_raw(&hit.url));
-            fetched_urls.insert(canon_or_raw(&page.url));
-            pages_vec.push(page.clone());
-            let date = page
-                .published_date
-                .as_deref()
-                .filter(|s| !s.trim().is_empty())
-                .or_else(|| hit.date.as_deref().filter(|s| !s.trim().is_empty()))
-                .map(str::to_owned);
-            candidates.push(CandidateDoc {
-                title: if page.title.trim().is_empty() {
-                    hit.title.clone()
-                } else {
-                    page.title.clone()
-                },
-                url: page.url.clone(),
-                date,
-                source: (!hit.source.is_empty()).then(|| hit.source.clone()),
-                cache_age_s: page.cache_age_s,
-                rank: *rank,
-                is_full_page: true,
-                text: page.content.clone(),
-            });
-            // Also include the search snippet as a lightweight candidate in case boilerplate hid a key phrase.
-            if !hit.snippet.trim().is_empty() {
-                candidates.push(CandidateDoc {
-                    title: hit.title.clone(),
-                    url: hit.url.clone(),
-                    date: hit.date.clone(),
-                    source: (!hit.source.is_empty()).then(|| hit.source.clone()),
-                    cache_age_s: search_resp.cache_age_s,
-                    rank: *rank,
-                    is_full_page: false,
-                    text: hit.snippet.clone(),
-                });
-            }
+        }
+        targets = page_targets(hits, fast_cfg.read_top_n);
+        notes.push(format!(
+            "Excluded {} results after checking the final domain and publication date.",
+            before - hits.len()
+        ));
+    }
+    for note in &search_resp.notes {
+        let timeout = note.contains("deadline") || note.contains("timed out");
+        resp.partial |= timeout;
+        if timeout || hits.is_empty() {
+            notes.push(note.clone());
         }
     }
 
-    // Add search snippets from unread / remaining search hits so timeouts or fetch failures still yield answers.
-    for (rank, hit) in search_resp.results.iter().enumerate() {
-        if fetched_urls.contains(&canon_or_raw(&hit.url)) || hit.snippet.trim().is_empty() {
-            continue;
+    // A search snippet and its fetched page compete for the same citation.
+    // Use the final URL and the page's own publication date for both, while
+    // keeping each excerpt's actual cache age.
+    let mut candidates = Vec::with_capacity(hits.len() + targets.len());
+    for (rank, hit) in hits.iter_mut().enumerate() {
+        let page = pages[rank].as_ref();
+        // The agent joins seed hits and pages by URL, including after redirects.
+        if let Some(p) = page
+            && p.url != hit.url
+        {
+            hit.url.clone_from(&p.url);
         }
-        candidates.push(CandidateDoc {
-            title: hit.title.clone(),
+        let date = page
+            .and_then(|p| p.published_date.as_deref())
+            .filter(|s| !s.trim().is_empty())
+            .or_else(|| hit.date.as_deref().filter(|s| !s.trim().is_empty()));
+        let candidate = |title: &str, text: &str, cache_age_s, is_full_page| CandidateDoc {
+            title: title.to_owned(),
             url: hit.url.clone(),
-            date: hit.date.clone(),
+            date: date.map(str::to_owned),
             source: (!hit.source.is_empty()).then(|| hit.source.clone()),
-            cache_age_s: search_resp.cache_age_s,
+            cache_age_s,
             rank,
-            is_full_page: false,
-            text: hit.snippet.clone(),
-        });
+            is_full_page,
+            text: text.to_owned(),
+        };
+        if let Some(p) = page {
+            candidates.push(candidate(&p.title, &p.content, p.cache_age_s, true));
+        }
+        if !hit.snippet.trim().is_empty() {
+            candidates.push(candidate(
+                &hit.title,
+                &hit.snippet,
+                search_resp.cache_age_s,
+                false,
+            ));
+        }
     }
-
-    let passages = select_passages(q, &candidates, fast_cfg.max_passages);
-
-    // Collect deduplicated cited sources (passages first, then top hits).
-    let mut sources: Vec<AskSource> = Vec::new();
-    let mut seen_src = HashSet::new();
+    let (passages, competing_editions) = rank_passages(q, &candidates, fast_cfg.max_passages);
+    if !competing_editions.is_empty() {
+        for rank in (0..hits.len())
+            .rev()
+            .filter(|rank| competing_editions.contains(rank))
+        {
+            hits.remove(rank);
+            pages.remove(rank);
+        }
+        targets = page_targets(hits, fast_cfg.read_top_n);
+    }
+    let mut sources = Vec::new();
     for p in &passages {
-        if !p.url.is_empty() && seen_src.insert(canon_or_raw(&p.url)) {
+        if !p.url.is_empty() {
             let mut s = AskSource::new(&p.title, &p.url);
             s.date = p.date.clone();
             s.source = p.source.clone();
@@ -397,226 +320,228 @@ pub async fn run_fast_ask(
         }
     }
     if sources.is_empty() {
-        for hit in search_resp.results.iter().take(fast_cfg.read_top_n) {
-            if !hit.url.is_empty() && seen_src.insert(canon_or_raw(&hit.url)) {
-                let mut s = AskSource::new(&hit.title, &hit.url);
-                s.date = hit.date.clone();
-                s.source = (!hit.source.is_empty()).then(|| hit.source.clone());
-                s.cache_age_s = search_resp.cache_age_s;
-                sources.push(s);
-            }
+        for &rank in &targets {
+            let hit = &hits[rank];
+            let mut s = AskSource::new(&hit.title, &hit.url);
+            s.date = hit.date.clone();
+            s.source = (!hit.source.is_empty()).then(|| hit.source.clone());
+            s.cache_age_s = search_resp.cache_age_s;
+            sources.push(s);
         }
     }
 
-    let top_hits_for_dates: Vec<Hit> = targets.iter().map(|(_, h)| h.clone()).collect();
-    let slot_refs: Vec<Option<&PageResult>> = fetched_slots.iter().map(Option::as_ref).collect();
-    let date_note = compute_date_note(&top_hits_for_dates, &slot_refs);
-
-    let cache_age_s = cache_ages.into_iter().max();
-
-    let mut resp = AskResponse::new(q, "fast");
+    resp.date_note = cited_date_note(&sources);
+    resp.cache_age_s = search_resp
+        .cache_age_s
+        .max(sources.iter().filter_map(|s| s.cache_age_s).max());
     resp.passages = passages;
     resp.sources = sources;
     resp.retrieved_at = now_utc_rfc3339();
-    resp.cache_age_s = cache_age_s;
     resp.elapsed_ms = started.elapsed().as_millis() as u64;
-    resp.partial = partial;
-    resp.date_note = date_note;
-    resp.notes = notes;
+    resp.partial |= timed_out_fetches > 0;
 
     Ok(FastEvidence {
         response: resp,
         search: Some(search_resp),
-        pages: pages_vec,
+        pages: pages.into_iter().flatten().collect(),
     })
+}
+
+pub(crate) fn search_request(query: &str, opts: &AskOpts, limit: u32) -> SearchRequest {
+    let mut req = SearchRequest::new(query);
+    req.limit = limit;
+    req.freshness = opts.freshness;
+    req.lang = opts.lang.clone();
+    req.domains = (!opts.domains.is_empty()).then(|| opts.domains.clone());
+    req
+}
+
+/// Report dates for the passages actually cited, including snippets below the read cutoff.
+pub(crate) fn cited_date_note(sources: &[AskSource]) -> Option<String> {
+    let dates: Vec<_> = sources
+        .iter()
+        .map(|s| {
+            let mut hit = Hit::default();
+            hit.date = s.date.clone();
+            hit
+        })
+        .collect();
+    compute_date_note(&dates, &[])
+}
+
+fn page_targets(hits: &[Hit], limit: usize) -> Vec<usize> {
+    let mut seen = HashSet::new();
+    let mut unique = (0..hits.len()).filter(|&rank| {
+        let url = hits[rank].url.trim();
+        (url.starts_with("http://") || url.starts_with("https://")) && seen.insert(url_key(url))
+    });
+    let mut targets: Vec<_> = unique.by_ref().take(limit).collect();
+    // Make room for an official reference in the top six when none was selected.
+    let is_reference = |&rank: &usize| {
+        let h = host_of(&hits[rank].url);
+        h.ends_with(".org")
+            || h.ends_with(".gov")
+            || h.ends_with(".edu")
+            || h.starts_with("docs.")
+            || h == "github.com"
+    };
+    if targets.len() >= 2
+        && !targets.iter().any(is_reference)
+        && let Some(rank) = unique.take_while(|r| *r < 6).find(is_reference)
+    {
+        targets.pop();
+        targets.push(rank);
+    }
+    targets
 }
 
 /// Attempt to answer directly from high-confidence (`claims() >= 0.8`) sources (RULINGS R1).
 async fn try_direct_claimants(
-    question: &str,
-    lang: Option<&str>,
+    resp: &mut AskResponse,
+    opts: &AskOpts,
     registry: &Arc<Registry>,
     cfg: &Arc<Config>,
     fast_cfg: &FastConfig,
     deadline: Instant,
     cx: &CallCx,
-) -> Option<AskResponse> {
-    if !cfg.auto_route_enabled {
-        return None;
-    }
-
-    let mut direct: Vec<(Arc<dyn Source>, f32)> = Vec::new();
-    for src in registry.all() {
-        let id = src.decl().id.as_str();
-        if is_builtin_agent_engine(id) {
-            continue;
-        }
-        let avail = catch_unwind(AssertUnwindSafe(|| src.availability(cfg)))
-            .ok()
-            .unwrap_or_else(|| Availability::Disabled("panicked".to_owned()));
-        if avail != Availability::Available {
-            continue;
-        }
-        let score = catch_unwind(AssertUnwindSafe(|| src.claims(question, lang)))
-            .ok()
-            .unwrap_or(0.0);
-        if score.is_finite() && score >= DIRECT_CLAIM_THRESHOLD {
-            direct.push((Arc::clone(src), score));
-        }
-    }
-
+) {
+    let question = resp.question.as_str();
+    let lang = opts
+        .lang
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_ascii_lowercase)
+        .or_else(|| locale::query_language(question));
+    // Use the same source eligibility, key requirements and claim limit as search.
+    let mut direct = plan::claimants(registry, question, lang.as_deref(), cfg, None);
+    direct
+        .retain(|(src, score)| plan::is_direct(*score) && !is_builtin_agent_engine(&src.decl().id));
     if direct.is_empty() {
-        return None;
+        return;
     }
-    direct.sort_by(|a, b| {
-        b.1.total_cmp(&a.1)
-            .then_with(|| a.0.decl().id.cmp(&b.0.decl().id))
-    });
-    direct.truncate(2);
-
-    // When `pypi` claimed an ambiguous bare package version question (no explicit
-    // Python/PyPI cue, e.g. "What is the latest version of tokio?"), also query
-    // sibling registries (`crates`, `npm`) in parallel so a stale PyPI package
-    // cannot shadow an actively maintained crate or npm package.
-    let expanded_ambiguous_pkg =
-        direct.iter().any(|(s, _)| s.decl().id == "pypi") && !has_explicit_python_hint(question);
+    let package_names = version_package_names(question);
+    let pypi_query = package_names.join(" ");
+    // For a package version, don't spend a registry seat on support cycles
+    // for its language. This leaves room for all three registries by default.
+    if !package_names.is_empty() && direct.iter().any(|(s, _)| is_registry(&s.decl().id)) {
+        direct.retain(|(s, _)| s.decl().id != "endoflife");
+    }
+    let expanded_ambiguous_pkg = !package_names.is_empty()
+        && direct.iter().any(|(s, _)| s.decl().id == "pypi")
+        && ecosystem_hints(clip_query(question)).is_empty();
     if expanded_ambiguous_pkg {
         for sibling_id in ["crates", "npm"] {
-            if direct.iter().any(|(s, _)| s.decl().id == sibling_id) {
-                continue;
+            if usize::try_from(cfg.claim_engine_limit).is_ok_and(|n| direct.len() >= n) {
+                break;
             }
-            if let Some(src) = registry.get(sibling_id) {
-                let avail = catch_unwind(AssertUnwindSafe(|| src.availability(cfg)))
-                    .ok()
-                    .unwrap_or_else(|| Availability::Disabled("panicked".to_owned()));
-                if avail == Availability::Available {
-                    direct.push((src, DIRECT_CLAIM_THRESHOLD));
-                }
+            if !direct.iter().any(|(s, _)| s.decl().id == sibling_id)
+                && let Some(src) = registry.get(sibling_id)
+                && plan::auto_ok(src.as_ref(), cfg)
+            {
+                direct.push((src, DIRECT_CLAIM_THRESHOLD));
             }
         }
     }
 
+    let now = Instant::now();
     let timeout = deadline
-        .saturating_duration_since(Instant::now())
+        .saturating_duration_since(now)
         .min(fast_cfg.direct_timeout);
     if timeout.is_zero() {
-        return None;
+        return;
     }
-
-    let mut futs = FuturesUnordered::new();
-    for (src, score) in direct {
-        let q = question.to_owned();
-        let cfg = Arc::clone(cfg);
-        let cancel = cx.cancel.clone();
-        futs.push(async move {
-            let id = src.decl().id.clone();
-            let op = src
-                .decl()
-                .ops
-                .iter()
-                .find(|o| o.name == "search")
-                .or_else(|| src.decl().ops.first())
-                .map(|o| o.name.clone())
-                .unwrap_or_else(|| "search".to_owned());
-            let mut scx = SrcCx::from_config(&cfg, cancel, timeout);
-            scx.lang = None;
-            let params = json!({"query": q, "limit": 5});
-            let res = tokio::time::timeout(timeout, src.call(&op, params, &scx)).await;
-            (id, score, res)
-        });
-    }
-
-    let mut hits: Vec<(f32, Hit)> = Vec::new();
-    while let Some((src_id, score, res)) = futs.next().await {
-        let Ok(Ok(out)) = res else { continue };
-        match out {
-            SrcOutput::Hits(list) => {
-                for mut h in list.into_iter().take(3) {
-                    if h.source.is_empty() {
-                        h.source = src_id.clone();
-                    }
-                    hits.push((score, h));
-                }
-            }
-            SrcOutput::Records {
-                hits: Some(list), ..
-            } if !list.is_empty() => {
-                for mut h in list.into_iter().take(3) {
-                    if h.source.is_empty() {
-                        h.source = src_id.clone();
-                    }
-                    hits.push((score, h));
-                }
-            }
-            SrcOutput::Records { items, .. } => {
-                for item in items.into_iter().take(3) {
-                    if let Some(h) = record_to_hit(&src_id, &item) {
-                        hits.push((score, h));
-                    }
-                }
-            }
-            _ => {}
+    let end = tokio::time::Instant::from_std(now + timeout);
+    let calls = direct.iter().map(|(src, score)| {
+        // PyPI also accepts literal package names such as "vs". The other
+        // registries use the version question to distinguish comparisons
+        // from a single multi-word free-text search.
+        let query = if src.decl().id == "pypi" && !pypi_query.is_empty() {
+            pypi_query.as_str()
+        } else {
+            question
+        };
+        let mut scx = SrcCx::from_config(cfg, cx.cancel.clone(), timeout);
+        scx.lang = lang.clone();
+        scx.freshness = opts.freshness;
+        if let [env] = src.decl().key_envs().as_slice() {
+            scx.api_key = cfg.api_key(env).map(str::to_owned);
         }
-    }
-
-    if hits.is_empty() {
-        return None;
-    }
-
-    // Filter direct-claimant results by entity match so exact registry hits (e.g. `tokio`)
-    // answer cleanly without unrelated fuzzy search-tail results (e.g. `asupersync`).
-    let entity_terms = direct_entity_terms(question);
-    let mut scored_hits: Vec<(u8, f32, usize, Hit)> = hits
-        .into_iter()
-        .enumerate()
-        .map(|(orig_idx, (score, hit))| {
-            let tier = direct_entity_match_tier(&entity_terms, &hit);
-            (tier, score, orig_idx, hit)
-        })
-        .collect();
-    let best_tier = scored_hits.iter().map(|x| x.0).max().unwrap_or(0);
-    if best_tier > 0 {
-        scored_hits.retain(|x| x.0 == best_tier);
-    }
-    if expanded_ambiguous_pkg {
-        scored_hits.sort_by(|a, b| {
-            b.0.cmp(&a.0)
-                .then_with(|| {
-                    b.3.date
-                        .as_deref()
-                        .unwrap_or("")
-                        .cmp(a.3.date.as_deref().unwrap_or(""))
-                })
-                .then_with(|| b.1.total_cmp(&a.1))
-                .then_with(|| a.2.cmp(&b.2))
-        });
-        if best_tier >= 2
-            && let Some(newest_year) = scored_hits
-                .iter()
-                .filter_map(|x| parse_iso_year(x.3.date.as_deref()))
-                .max()
-        {
-            scored_hits.retain(|x| match parse_iso_year(x.3.date.as_deref()) {
-                Some(y) => newest_year.saturating_sub(y) <= 2,
-                None => false,
+        async move {
+            let (op, params) = plan::direct_lookup(src.decl(), query).unwrap_or_else(|| {
+                (
+                    "search",
+                    json!({"query": query, "limit": fast_cfg.max_passages}),
+                )
             });
+            let call = AssertUnwindSafe(src.call(op, params, &scx)).catch_unwind();
+            let res = tokio::time::timeout_at(end, call).await;
+            (&src.decl().id, *score, res)
         }
-    } else {
-        scored_hits.sort_by(|a, b| {
-            b.0.cmp(&a.0)
-                .then_with(|| b.1.total_cmp(&a.1))
-                .then_with(|| a.2.cmp(&b.2))
-        });
+    });
+
+    let filters = filters::Filters::new(&[], opts.freshness);
+    let today = jiff::ZonedDateTime::now().date();
+    let mut hits = Vec::new();
+    let mut timed_out = Vec::new();
+    // Keep the source precedence stable even when a lower-priority request finishes first.
+    let replies = tokio::select! {
+        biased;
+        () = cx.cancel.cancelled() => return,
+        replies = join_all(calls) => replies,
+    };
+    for (src_id, score, res) in replies {
+        let out = match res {
+            Ok(Ok(Ok(out))) => out,
+            Err(_) | Ok(Ok(Err(FsmError::Timeout(_)))) => {
+                timed_out.push(src_id.as_str());
+                continue;
+            }
+            _ => continue,
+        };
+        let list = match out {
+            SrcOutput::Records { items, hits, .. } if hits.as_ref().is_none_or(Vec::is_empty) => {
+                items
+                    .iter()
+                    .filter_map(|item| record_to_hit(src_id, item))
+                    .collect()
+            }
+            out => kernel::to_hits(out, src_id),
+        };
+        let (kept, _) = filters::apply(list, &filters, None, today);
+        for mut h in kept {
+            if h.source.is_empty() {
+                h.source.clone_from(src_id);
+            }
+            h.score = f64::from(score);
+            hits.push(h);
+        }
     }
 
-    let tok = PassageTokenizer::new();
+    if !timed_out.is_empty() {
+        resp.partial = true;
+        resp.notes.push(format!(
+            "Direct lookups timed out for {}. Results may be incomplete.",
+            timed_out.join(", ")
+        ));
+    }
+    if hits.is_empty() {
+        return;
+    }
+
+    retain_matching_records(&mut hits, question, &package_names);
+    if expanded_ambiguous_pkg {
+        hits = prioritize_packages(hits, &package_names);
+    }
+
+    let tok = std::sync::LazyLock::new(PassageTokenizer::new);
     let mut passages = Vec::new();
     let mut sources = Vec::new();
     let mut seen_urls = HashSet::new();
     let mut seen_texts: Vec<(String, Vec<char>, HashSet<String>)> = Vec::new();
 
-    for (_, score, _, hit) in scored_hits {
-        if passages.len() >= 3 {
+    for hit in hits {
+        if passages.len() >= fast_cfg.max_passages {
             break;
         }
         let raw_body = if !hit.snippet.trim().is_empty() {
@@ -628,24 +553,28 @@ async fn try_direct_claimants(
         if body.is_empty() {
             continue;
         }
-        let url_key = canon_or_raw(&hit.url);
-        if !url_key.is_empty() && !seen_urls.insert(url_key) {
+        let key = url_key(&hit.url);
+        if !key.is_empty() && !seen_urls.insert(key) {
             continue;
         }
-        let lower_body = body.to_lowercase();
-        let lower_chars: Vec<char> = lower_body.chars().collect();
-        let body_toks: HashSet<String> = tok.tokenize_terms(&body, true).into_iter().collect();
-        if seen_texts.iter().any(|(pt, pc, pk)| {
-            is_near_duplicate(pt, pc, pk, &lower_body, &lower_chars, &body_toks)
-        }) {
-            continue;
+        // Structured answers often share a template. Different IDs may even
+        // have identical values (two cities in the same time zone).
+        if hit.kind != HitKind::Record || hit.url.is_empty() {
+            let lower_body = body.to_lowercase();
+            let lower_chars: Vec<char> = lower_body.chars().collect();
+            let body_toks: HashSet<String> = tok.tokenize_terms(&body, true).into_iter().collect();
+            if seen_texts.iter().any(|(pt, pc, pk)| {
+                is_near_duplicate(pt, pc, pk, &lower_body, &lower_chars, &body_toks)
+            }) {
+                continue;
+            }
+            seen_texts.push((lower_body, lower_chars, body_toks));
         }
-        seen_texts.push((lower_body, lower_chars, body_toks));
 
         let mut p = AskPassage::new(body, &hit.title, &hit.url);
         p.date = hit.date.clone();
         p.source = (!hit.source.is_empty()).then(|| hit.source.clone());
-        p.score = f64::from(score);
+        p.score = hit.score;
         passages.push(p);
 
         if !hit.url.is_empty() {
@@ -657,24 +586,50 @@ async fn try_direct_claimants(
     }
 
     if passages.is_empty() {
-        return None;
+        return;
     }
 
-    let mut resp = AskResponse::new(question, "direct");
+    let requested: Vec<&str> = if direct.iter().any(|(src, _)| is_registry(&src.decl().id)) {
+        package_names.iter().map(String::as_str).collect()
+    } else if direct.iter().any(|(src, _)| {
+        src.decl().id == "endoflife" || plan::release_product(&src.decl().id).is_some()
+    }) {
+        runtime_products(clip_query(question))
+    } else {
+        Vec::new()
+    };
+    if requested.len() > 1 {
+        let missing: Vec<_> = requested
+            .into_iter()
+            .filter(|name| {
+                !passages.iter().any(|p| match p.source.as_deref() {
+                    Some("endoflife") => {
+                        p.url.trim_end_matches('/').rsplit('/').next() == Some(*name)
+                    }
+                    Some(id) if plan::release_product(id) == Some(*name) => true,
+                    Some(id) if is_registry(id) => p
+                        .title
+                        .split_whitespace()
+                        .next()
+                        .is_some_and(|package| package_matches(id, package, name)),
+                    _ => false,
+                })
+            })
+            .collect();
+        if !missing.is_empty() {
+            resp.partial = true;
+            resp.notes.push(format!(
+                "No matching version returned for {}.",
+                missing.join(", ")
+            ));
+        }
+    }
+
+    resp.mode = "direct".to_owned();
+    resp.date_note = cited_date_note(&sources);
     resp.passages = passages;
     resp.sources = sources;
     resp.retrieved_at = now_utc_rfc3339();
-    Some(resp)
-}
-
-fn has_explicit_python_hint(question: &str) -> bool {
-    let lower = question.to_ascii_lowercase();
-    if lower.contains("python 包") || lower.contains("python 库") {
-        return true;
-    }
-    lower
-        .split(|c: char| !c.is_alphanumeric() && c != '.')
-        .any(|tok| matches!(tok, "pypi" | "pypi.org" | "pip" | "python" | "py"))
 }
 
 fn parse_iso_year(date: Option<&str>) -> Option<u32> {
@@ -685,229 +640,136 @@ fn parse_iso_year(date: Option<&str>) -> Option<u32> {
     d[..4].parse().ok()
 }
 
-fn canon_or_raw(url: &str) -> String {
-    let trimmed = url.trim();
-    if trimmed.is_empty() {
-        return String::new();
-    }
-    let norm = normalize_url(trimmed);
-    if norm.is_empty() {
-        trimmed.to_owned()
-    } else {
-        norm
-    }
+fn is_registry(source: &str) -> bool {
+    matches!(source, "crates" | "npm" | "pypi")
 }
 
-const DIRECT_STOP: &[&str] = &[
-    "a",
-    "an",
-    "the",
-    "of",
-    "for",
-    "in",
-    "on",
-    "to",
-    "is",
-    "are",
-    "was",
-    "be",
-    "what",
-    "which",
-    "when",
-    "who",
-    "how",
-    "latest",
-    "newest",
-    "current",
-    "stable",
-    "new",
-    "recent",
-    "last",
-    "next",
-    "version",
-    "versions",
-    "release",
-    "released",
-    "releases",
-    "update",
-    "updated",
-    "upgrade",
-    "changelog",
-    "history",
-    "date",
-    "package",
-    "library",
-    "lib",
-    "module",
-    "framework",
-    "tool",
-    "cli",
-    "sdk",
-    "api",
-    "app",
-    "plugin",
-    "python",
-    "pip",
-    "pypi",
-    "node",
-    "npm",
-    "js",
-    "javascript",
-    "typescript",
-    "rust",
-    "cargo",
-    "crate",
-    "crates",
-    "go",
-    "golang",
-    "java",
-    "maven",
-    "gem",
-    "ruby",
-    "php",
-    "composer",
-    "dotnet",
-    "nuget",
-    "eol",
-    "end",
-    "life",
-    "support",
-    "supported",
-    "lifecycle",
-    "security",
-    "vulnerability",
-    "vulnerabilities",
-    "cve",
-    "install",
-    "download",
-    "still",
-    "yet",
-    "does",
-    "do",
-    "did",
-    "has",
-    "have",
-    "with",
-    "and",
-    "or",
-    "not",
-    "any",
-    "there",
-    "it",
-    "its",
-    "this",
-    "that",
-    "please",
-    "tell",
-    "me",
-    "find",
-    "check",
-    "look",
-    "up",
-    "crates.io",
-    "pypi.org",
-    "npmjs.com",
-];
-
-fn direct_entity_terms(question: &str) -> Vec<String> {
-    let mut terms = Vec::new();
-    for raw in
-        question.split(|c: char| !c.is_alphanumeric() && !matches!(c, '-' | '_' | '@' | '/' | '.'))
-    {
-        let tok = raw
-            .trim_matches(|c: char| matches!(c, '.' | '-' | '_'))
-            .to_ascii_lowercase();
-        if tok.is_empty()
-            || DIRECT_STOP.contains(&tok.as_str())
-            || tok.chars().all(|c| c.is_ascii_digit() || c == '.')
-        {
-            continue;
-        }
-        if !terms.contains(&tok) {
-            terms.push(tok);
-        }
-    }
-    terms
+fn package_index(hit: &Hit, names: &[String]) -> Option<usize> {
+    let package = hit.title.split_whitespace().next()?;
+    names
+        .iter()
+        .position(|name| package_matches(&hit.source, package, name))
 }
 
-/// Tier 2 = exact entity match on title head or URL path segment;
-/// Tier 1 = entity token appears inside title or URL;
-/// Tier 0 = unrelated search-tail hit.
-fn direct_entity_match_tier(entity_terms: &[String], hit: &Hit) -> u8 {
-    if entity_terms.is_empty() {
-        return 1;
-    }
-    let title_lower = hit.title.trim().to_ascii_lowercase();
-    let title_words: Vec<&str> = title_lower
-        .split(|c: char| !c.is_alphanumeric() && !matches!(c, '-' | '_' | '@' | '/'))
-        .filter(|w| !w.is_empty())
-        .collect();
-    let url_segments: Vec<String> = url::Url::parse(&hit.url)
-        .ok()
-        .and_then(|u| {
-            u.path_segments()
-                .map(|segs| segs.map(|s| s.to_ascii_lowercase()).collect())
-        })
-        .unwrap_or_default();
-
-    for term in entity_terms {
-        if title_words.first().is_some_and(|w| *w == term.as_str())
-            || url_segments.iter().any(|seg| seg == term)
+/// Compare release dates only between namesakes. Cover every requested
+/// package before using remaining slots for alternative registries.
+fn prioritize_packages(hits: Vec<Hit>, names: &[String]) -> Vec<Hit> {
+    let mut groups = vec![Vec::new(); names.len()];
+    let mut primary = Vec::new();
+    for hit in hits {
+        if is_registry(&hit.source)
+            && let Some(i) = package_index(&hit, names)
         {
-            return 2;
+            groups[i].push(hit);
+        } else {
+            primary.push(hit);
         }
     }
-    for term in entity_terms {
-        if title_words
+    let mut alternatives = Vec::new();
+    for mut group in groups {
+        if let Some(newest) = group
             .iter()
-            .any(|w| *w == term.as_str() || w.contains(term.as_str()))
-            || url_segments.iter().any(|seg| seg.contains(term.as_str()))
+            .filter_map(|h| parse_iso_year(h.date.as_deref()))
+            .max()
         {
-            return 1;
+            group.retain(|h| {
+                parse_iso_year(h.date.as_deref())
+                    .is_some_and(|year| newest.saturating_sub(year) <= 2)
+            });
+        }
+        group.sort_by(|a, b| b.date.cmp(&a.date));
+        let mut sorted = group.into_iter();
+        primary.extend(sorted.next());
+        alternatives.extend(sorted);
+    }
+    primary.extend(alternatives);
+    primary
+}
+
+/// Apply entity checks to fuzzy lookups, never to unrelated multi-entity
+/// records like cities, country indicators, or exchange-rate pairs.
+fn retain_matching_records(hits: &mut Vec<Hit>, question: &str, names: &[String]) {
+    if hits.iter().any(|h| h.source == "wikidata") {
+        // Wikidata searches a single combined name, even for comparisons.
+        // Keep each named entity, but don't pad more precise answers with
+        // fuzzy matches whose labels include unrelated words.
+        let query = question.to_lowercase();
+        let named = |h: &Hit| {
+            let label = h.title.trim().to_lowercase();
+            find_ascii_letter_bounded(&query, &label).is_some()
+        };
+        if hits.iter().any(|h| h.source != "wikidata" || named(h)) {
+            hits.retain(|h| h.source != "wikidata" || named(h));
         }
     }
-    0
+    if !names.is_empty() {
+        hits.retain(|hit| match hit.source.as_str() {
+            "crates" | "npm" | "pypi" => package_index(hit, names).is_some(),
+            "endoflife" => {
+                hit.url.rsplit('/').next().is_some_and(|product| {
+                    names.iter().any(|name| product.eq_ignore_ascii_case(name))
+                })
+            }
+            _ => true,
+        });
+    }
+    if hits.iter().any(|h| h.source == "appstore") {
+        let app = app_name(question).to_lowercase();
+        // Prefer an exact app name, then a title with a subtitle. Another
+        // product from the same developer (e.g. Notion Calendar) is distinct.
+        let best = hits
+            .iter()
+            .filter(|h| h.source == "appstore")
+            .filter_map(|h| {
+                let title = h
+                    .title
+                    .strip_suffix(" on the App Store")
+                    .and_then(|t| t.rsplit_once(' '))
+                    .map_or(h.title.as_str(), |(name, _)| name)
+                    .to_lowercase();
+                let suffix = title.strip_prefix(&app)?.trim_start();
+                (suffix.is_empty() || suffix.starts_with([':', '：', '-', '–', '—', '·', '|', '•']))
+                    .then_some((!suffix.is_empty(), &h.url))
+            })
+            .min_by_key(|(subtitle, _)| *subtitle)
+            .map(|(_, url)| url.clone());
+        hits.retain(|h| h.source != "appstore" || best.as_ref() == Some(&h.url));
+    }
 }
 
 fn record_to_hit(source_id: &str, item: &Value) -> Option<Hit> {
     let obj = item.as_object()?;
-    let title = obj
-        .get("title")
-        .or_else(|| obj.get("name"))
-        .or_else(|| obj.get("id"))
-        .and_then(Value::as_str)
-        .unwrap_or(source_id)
-        .trim();
-    let url = obj
-        .get("url")
-        .or_else(|| obj.get("homepage"))
-        .or_else(|| obj.get("link"))
-        .and_then(Value::as_str)
-        .unwrap_or("")
-        .trim();
-    let snippet = obj
-        .get("snippet")
-        .or_else(|| obj.get("summary"))
-        .or_else(|| obj.get("description"))
-        .and_then(Value::as_str)
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
+    let field = |keys: &[&str]| {
+        keys.iter().find_map(|key| {
+            obj.get(*key)?
+                .as_str()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+        })
+    };
+    let title = field(&["title", "name", "label", "id"]).unwrap_or(source_id);
+    let url = field(&["url", "homepage", "link", "html_url", "href"]).unwrap_or("");
+    let snippet = field(&["snippet", "summary", "description", "abstract"])
         .map(str::to_owned)
         .unwrap_or_else(|| compact_record_fields(obj));
     if snippet.is_empty() {
         return None;
     }
-    let date = obj
-        .get("date")
-        .or_else(|| obj.get("updated_at"))
-        .or_else(|| obj.get("published_at"))
-        .and_then(Value::as_str)
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(str::to_owned);
     let mut h = Hit::new(title, url);
+    h.kind = HitKind::Record;
     h.snippet = snippet;
-    h.date = date;
+    h.date = field(&[
+        "date",
+        "updated_at",
+        "published_at",
+        "published",
+        "published_date",
+        "publishedDate",
+        "updated",
+        "modified",
+    ])
+    .map(str::to_owned);
+    h.date_source = h.date.as_ref().map(|_| "api".to_owned());
     h.source = source_id.to_owned();
     h.sources = vec![source_id.to_owned()];
     Some(h)
@@ -933,7 +795,7 @@ fn compact_record_fields(obj: &serde_json::Map<String, Value>) -> String {
     parts.join(" · ")
 }
 
-fn sub_call_cx(parent: &CallCx, deadline: Instant) -> CallCx {
+pub(crate) fn sub_call_cx(parent: &CallCx, deadline: Instant) -> CallCx {
     let mut sub = CallCx::new(parent.session_id.clone(), deadline.min(parent.deadline));
     sub.nonce = parent.nonce.clone();
     sub.cancel = parent.cancel.clone();

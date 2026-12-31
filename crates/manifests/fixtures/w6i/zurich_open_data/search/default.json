@@ -1,0 +1,33 @@
+{
+  "version": 1,
+  "source": "zurich_open_data",
+  "op": "search",
+  "recordedAt": "2026-12-31T09:22:31Z",
+  "exchanges": [
+    {
+      "request": {
+        "method": "GET",
+        "url": "https://data.stadt-zuerich.ch/api/3/action/package_search?q=Verkehr&rows=2",
+        "headersSubset": {
+          "accept": "application/json"
+        },
+        "bodySha256": null
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "content-type",
+            "application/json;charset=utf-8"
+          ],
+          [
+            "cache-control",
+            "public, max-age=0, must-revalidate"
+          ]
+        ],
+        "bodyText": "{\"success\":true,\"result\":{\"count\":95,\"results\":[{\"id\":\"216a5b2c-d24f-41f2-b0a8-28543847663e\",\"name\":\"geo_kommunaler_richtplan_verkehr\",\"title\":\"Kommunaler Richtplan Verkehr\",\"notes\":\"Kommunaler Richtplan Verkehr neuer Entwurf. Besteht aus den 4 Teilplänen:\\n- Fussverkehr\\n- Veloverkehr\\n- MIV\\n- OEV\\n\\n**Zweck**: Richtplanung\",\"metadata_created\":\"2026-12-02T06:43:36.295140\",\"metadata_modified\":\"2026-12-22T10:52:18.113393\",\"license_id\":\"cc-zero\",\"license_title\":\"Creative Commons CCZero\",\"organization\":{\"name\":\"stadt-zurich\",\"title\":\"Stadt Zürich\"},\"resources\":[{\"id\":\"6465dda5-0766-4d41-a51a-dedc5c14ecf9\",\"name\":\"Kommunaler_Richtplan_Verkehr.csv\",\"format\":\"CSV\",\"url\":\"https://www.stadt-zuerich.ch/geodaten/download/Kommunaler_Richtplan_Verkehr?format=10008\"}]},{\"id\":\"1b95530e-45e3-4306-ac77-1ee46201c8e3\",\"name\":\"ktzh_tarifzonen_des_oeffentlichen_verkehrs__ogd_\",\"title\":\"Tarifzonen des öffentlichen Verkehrs (OGD) (kantonaler Datensatz)\",\"notes\":\"Die Tarifzonen des öffentlichen Verkehrs wurden im Laufe des Jahres 2014 in Zusammenarbeit mit dem ZVV. Die laufende Aktualisierung geschieht im Auftrag des ZVV durch das GIS-Zentrum des ARE des Kantons Zürich, auf Basis der Haltestellendaten der VBZ.\",\"metadata_created\":\"2026-12-22T09:30:45.342047\",\"metadata_modified\":\"2026-12-22T10:52:15.973286\",\"license_id\":\"cc-zero\",\"license_title\":\"Creative Commons CCZero\",\"organization\":{\"name\":\"stadt-zurich\",\"title\":\"Stadt Zürich\"},\"resources\":[{\"id\":\"fb933a07-3180-4483-a8cd-b064d1fb0360\",\"name\":\"Allgemeiner WFS für Open-Government-Data des Kantons Zürich (OGD ZH WFS)\",\"format\":\"WFS\",\"url\":\"https://maps.zh.ch/wfs/OGDZHWFS\"}]}]}}",
+        "bodyB64": null
+      }
+    }
+  ]
+}

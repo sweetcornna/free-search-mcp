@@ -1,0 +1,40 @@
+id = "hoogle"
+name = "Hoogle Haskell API Search"
+summary = "Search Haskell and Hackage documentation by function name, type signature, module or package."
+aliases = ["haskell docs", "hoogle.haskell.org", "hackage search", "Haskell 函数"]
+home_url = "https://hoogle.haskell.org/"
+tier = 1
+scopes = ["docs", "code"]
+caps = ["search"]
+transport = "plain"
+pool_role = "scope_only"
+limits = { rps = 2.0, burst = 4, concurrency = 2, timeout_ms = 6000, cache_ttl_s = 21600, host_bucket = "hoogle.haskell.org" }
+
+[op.search]
+summary = "Find matching Haskell definitions and their Haddock documentation."
+method = "GET"
+url = "https://hoogle.haskell.org/"
+headers = { Accept = "application/json" }
+response = "json"
+returns = "records"
+const_query = { mode = "json" }
+probe = { params = { query = "mapMaybe", limit = 3 }, min_results = 2, fixture = "fixtures/w6a/hoogle/search/default.json" }
+examples = ['source.call("hoogle.search", { query: "mapMaybe", limit: 3 })']
+
+[op.search.params]
+query = { type = "string", required = true, to = "hoogle", doc = "Haskell function, module, package or type signature" }
+limit = { type = "int", default = 10, min = 1, max = 50, to = "count", doc = "Maximum results to return" }
+
+[op.search.map]
+items = '''.[] | select(.item and .url) | {
+  signature: (.item | strip_tags),
+  package: .package.name,
+  module: .module.name,
+  description: ((.docs // "" | strip_tags)[0:600]),
+  url
+}'''
+hit = '''{
+  title: .signature,
+  url,
+  snippet: ([.package, .module, .description] | map(select(. != null and . != "")) | join(" · "))[0:280]
+}'''

@@ -1,0 +1,33 @@
+{
+  "version": 1,
+  "source": "posit_forum",
+  "op": "search",
+  "recordedAt": "2026-12-31T09:22:38Z",
+  "exchanges": [
+    {
+      "request": {
+        "method": "GET",
+        "url": "https://forum.posit.co/search.json?q=ggplot2+facets",
+        "headersSubset": {
+          "accept": "application/json"
+        },
+        "bodySha256": null
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "content-type",
+            "application/json; charset=utf-8"
+          ],
+          [
+            "cache-control",
+            "no-cache, no-store"
+          ]
+        ],
+        "bodyText": "{\"posts\":[{\"id\":319047,\"created_at\":\"2021-09-15T16:50:16.031Z\",\"like_count\":0,\"blurb\":\"Hi, I wish to plot 7 barcharts next to each other using a ggplot2 facet grid (I believe this to be correct). I have managed to come up with a solution by utilising the grid.arrange package, however the code is bloated and repeats itself: var1 &lt; - ggplot(df, aes(var1)) + geom_bar(stat=\\\"count\\\") var...\",\"post_number\":1,\"topic_id\":115481},{\"id\":456355,\"created_at\":\"2023-11-09T22:46:10.599Z\",\"like_count\":0,\"blurb\":\"Is there a way to ensure consistent breaks for facets in ggplot2? This needs to be generalised though, I shouldn't be specifying the specific breaks each time. Here the values go from 0 to 4000, but the breaks are different. The first one has breaks every 2000, while the second has breaks every 1...\",\"post_number\":1,\"topic_id\":176978}],\"topics\":[{\"id\":115481,\"title\":\"Wish to move from grid.arrange to ggplot2 facet_grid\",\"slug\":\"wish-to-move-from-grid-arrange-to-ggplot2-facet-grid\",\"posts_count\":3,\"created_at\":\"2021-09-15T16:50:15.893Z\",\"last_posted_at\":\"2021-09-15T20:33:50.723Z\"},{\"id\":176978,\"title\":\"consistent generalised y-label breaks ggplot2 facets\",\"slug\":\"consistent-generalised-y-label-breaks-ggplot2-facets\",\"posts_count\":4,\"created_at\":\"2023-11-09T22:46:10.419Z\",\"last_posted_at\":\"2023-11-10T03:19:57.736Z\"}],\"grouped_search_result\":{\"more_full_page_results\":true,\"term\":\"ggplot2 facets\"}}",
+        "bodyB64": null
+      }
+    }
+  ]
+}

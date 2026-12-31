@@ -5,7 +5,7 @@
 //! reserves that name for the error-chain source.
 
 /// Every failure a facade, source, sandbox or host call can report.
-#[derive(Debug, thiserror::Error)]
+#[derive(Debug, Clone, thiserror::Error)]
 #[non_exhaustive]
 pub enum FsmError {
     /// The caller's arguments are wrong; the message names the fix.

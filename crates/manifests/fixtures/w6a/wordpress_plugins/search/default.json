@@ -1,0 +1,29 @@
+{
+  "version": 1,
+  "source": "wordpress_plugins",
+  "op": "search",
+  "recordedAt": "2026-12-31T09:22:02Z",
+  "exchanges": [
+    {
+      "request": {
+        "method": "GET",
+        "url": "https://api.wordpress.org/plugins/info/1.2/?action=query_plugins&request%5Bfields%5D%5Bdescription%5D=0&request%5Bper_page%5D=3&request%5Bsearch%5D=cache",
+        "headersSubset": {
+          "accept": "application/json"
+        },
+        "bodySha256": null
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "content-type",
+            "application/json"
+          ]
+        ],
+        "bodyText": "{\"info\":{\"page\":1,\"pages\":50,\"results\":10000},\"plugins\":[{\"name\":\"LiteSpeed Cache\",\"slug\":\"litespeed-cache\",\"version\":\"7.9.6\",\"author\":\"<a href=\\\"https:\\/\\/profiles.wordpress.org\\/litespeedtech\\/\\\">LiteSpeed Technologies<\\/a>\",\"author_profile\":\"https:\\/\\/profiles.wordpress.org\\/litespeedtech\\/\",\"requires\":\"6.0\",\"tested\":\"7.2\",\"requires_php\":\"7.4\",\"requires_plugins\":[],\"rating\":96,\"ratings\":{\"5\":2569,\"4\":65,\"3\":28,\"2\":21,\"1\":104},\"num_ratings\":2787,\"support_threads\":48,\"support_threads_resolved\":27,\"active_installs\":7000000,\"downloaded\":147184593,\"last_updated\":\"2026-12-28 2:34pm GMT\",\"added\":\"2016-01-29\",\"homepage\":\"https:\\/\\/www.litespeedtech.com\\/products\\/cache-plugins\\/wordpress-acceleration\",\"short_description\":\"All-in-one unbeatable acceleration &amp; PageSpeed improvement: caching, image\\/CSS\\/JS optimization...\",\"download_link\":\"https:\\/\\/downloads.wordpress.org\\/plugin\\/litespeed-cache.7.9.6.zip\",\"tags\":{\"caching\":\"caching\",\"optimize\":\"Optimize\",\"pagespeed\":\"pagespeed\",\"performance\":\"performance\",\"seo\":\"seo\"},\"donate_link\":\"\",\"icons\":{\"1x\":\"https:\\/\\/ps.w.org\\/litespeed-cache\\/assets\\/icon-128x128.png?rev=2554181\",\"2x\":\"https:\\/\\/ps.w.org\\/litespeed-cache\\/assets\\/icon-256x256.png?rev=2554181\"}},{\"name\":\"WP Fastest Cache &#8211; WordPress Cache Plugin\",\"slug\":\"wp-fastest-cache\",\"version\":\"1.5.7\",\"author\":\"<a href=\\\"https:\\/\\/profiles.wordpress.org\\/emrevona\\/\\\">Emre Vona<\\/a>\",\"author_profile\":\"https:\\/\\/profiles.wordpress.org\\/emrevona\\/\",\"requires\":\"5.7\",\"tested\":\"7.2\",\"requires_php\":false,\"requires_plugins\":[],\"rating\":98,\"ratings\":{\"5\":4029,\"4\":49,\"3\":31,\"2\":26,\"1\":103},\"num_ratings\":4238,\"support_threads\":19,\"support_threads_resolved\":9,\"active_installs\":1000000,\"downloaded\":70570968,\"last_updated\":\"2026-12-09 8:17pm GMT\",\"added\":\"2013-08-04\",\"homepage\":\"http:\\/\\/wordpress.org\\/plugins\\/wp-fastest-cache\\/\",\"short_description\":\"The simplest and fastest WP Cache system\",\"download_link\":\"https:\\/\\/downloads.wordpress.org\\/plugin\\/wp-fastest-cache.1.5.7.zip\",\"tags\":{\"cache\":\"cache\",\"core-web-vitals\":\"core web vitals\",\"optimize\":\"Optimize\",\"pagespeed\":\"pagespeed\",\"performance\":\"performance\"},\"donate_link\":\"https:\\/\\/profiles.wordpress.org\\/emrevona\\/\",\"icons\":{\"1x\":\"https:\\/\\/ps.w.org\\/wp-fastest-cache\\/assets\\/icon-128x128.png?rev=1068904\",\"2x\":\"https:\\/\\/ps.w.org\\/wp-fastest-cache\\/assets\\/icon-256x256.png?rev=2064586\"}},{\"name\":\"W3 Total Cache\",\"slug\":\"w3-total-cache\",\"version\":\"2.11.1\",\"author\":\"<a href=\\\"https:\\/\\/profiles.wordpress.org\\/boldgrid\\/\\\">BoldGrid<\\/a>\",\"author_profile\":\"https:\\/\\/profiles.wordpress.org\\/boldgrid\\/\",\"requires\":\"6.2\",\"tested\":\"7.2\",\"requires_php\":\"7.4\",\"requires_plugins\":[],\"rating\":88,\"ratings\":{\"5\":4057,\"4\":586,\"3\":160,\"2\":102,\"1\":516},\"num_ratings\":5421,\"support_threads\":15,\"support_threads_resolved\":8,\"active_installs\":800000,\"downloaded\":68703058,\"last_updated\":\"2026-11-26 8:29am GMT\",\"added\":\"2009-07-29\",\"homepage\":\"https:\\/\\/www.boldgrid.com\\/totalcache\\/\",\"short_description\":\"Search Engine (SEO) &amp; Performance Optimization (WPO) via caching. Integrated caching: CDN, Page, Minify, Object, Fragment, Database support.\",\"download_link\":\"https:\\/\\/downloads.wordpress.org\\/plugin\\/w3-total-cache.2.11.1.zip\",\"tags\":{\"caching\":\"caching\",\"cdn\":\"cdn\",\"optimize\":\"Optimize\",\"pagespeed\":\"pagespeed\",\"performance\":\"performance\"},\"donate_link\":\"\",\"icons\":{\"1x\":\"https:\\/\\/ps.w.org\\/w3-total-cache\\/assets\\/icon-128x128.png?rev=1041806\",\"2x\":\"https:\\/\\/ps.w.org\\/w3-total-cache\\/assets\\/icon-256x256.png?rev=1041806\"}}]}",
+        "bodyB64": null
+      }
+    }
+  ]
+}

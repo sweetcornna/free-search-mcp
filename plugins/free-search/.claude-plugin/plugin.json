@@ -3,7 +3,7 @@
   "name": "free-search",
   "displayName": "Free Search",
   "version": "1.1.0",
-  "description": "Local-first Rust web, academic, and specialist search with no API key and no signup. Ships 3 MCP tools (search, exec, and ask over 500+ sources), verified-research and scholar-research skills, and a quick-search agent.",
+  "description": "Local-first Rust web, academic, and specialist search with no API key and no signup. Ships 3 MCP tools (search, exec, and ask over 600+ cataloged sources), verified-research and scholar-research skills, and a quick-search agent.",
   "author": {
     "name": "ymylive",
     "url": "https://github.com/sweetcornna"

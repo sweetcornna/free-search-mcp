@@ -1,0 +1,33 @@
+{
+  "version": 1,
+  "source": "wikisource_de",
+  "op": "search",
+  "recordedAt": "2026-12-31T09:24:05Z",
+  "exchanges": [
+    {
+      "request": {
+        "method": "GET",
+        "url": "https://de.wikisource.org/w/api.php?action=query&list=search&srsearch=Goethe&srlimit=2&format=json",
+        "headersSubset": {
+          "accept": "application/json"
+        },
+        "bodySha256": null
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "cache-control",
+            "private, must-revalidate, max-age=0"
+          ],
+          [
+            "content-type",
+            "application/json; charset=utf-8"
+          ]
+        ],
+        "bodyText": "{\"batchcomplete\":\"\",\"continue\":{\"sroffset\":2,\"continue\":\"-||\"},\"query\":{\"searchinfo\":{\"totalhits\":5956},\"search\":[{\"ns\":0,\"title\":\"Johann Wolfgang von Goethe\",\"pageid\":1765,\"size\":70404,\"wordcount\":6898,\"snippet\":\"und über <span class=\\\"searchmatch\\\">Goethe</span> und Schiller. Leipzig 1855, <span class=\\\"searchmatch\\\">Goethe</span> und die lustige Zeit in Weimar. Leipzig 1857, <span class=\\\"searchmatch\\\">Goethe</span>-Schiller-Museum. Leipzig 1858. <span class=\\\"searchmatch\\\">Goethes</span> Liebschaften\",\"timestamp\":\"2026-09-16T14:29:26Z\"},{\"ns\":0,\"title\":\"Goethe-Jahrbuch\",\"pageid\":336080,\"size\":7365,\"wordcount\":561,\"snippet\":\"https://www.<span class=\\\"searchmatch\\\">goethe</span>-gesellschaft.de/publikationen/<span class=\\\"searchmatch\\\">goethe</span>-jahrbuch/ - PDFs (bis 2020 [Stand Oktober 2023]) <span class=\\\"searchmatch\\\">Goethe</span>-Jahrbuch ↗ZDB / hrsg. von der <span class=\\\"searchmatch\\\">Goethe</span>-Gesellschaft\",\"timestamp\":\"2026-09-16T14:37:45Z\"}]}}",
+        "bodyB64": null
+      }
+    }
+  ]
+}

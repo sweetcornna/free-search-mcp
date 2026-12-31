@@ -32,6 +32,9 @@ pub(crate) const MAX_SECTIONS: usize = 2000;
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct ParsedDoc {
     pub format: DocFormat,
+    /// Effective URL of a remote document shared by direct and redirected reads.
+    /// Local documents have no URL.
+    pub final_url: Option<String>,
     pub title: Option<String>,
     pub text: String,
     pub total_chars: usize,
@@ -44,7 +47,7 @@ pub(crate) struct ParsedDoc {
 
 impl ParsedDoc {
     pub(crate) fn approx_bytes(&self) -> usize {
-        self.text.len() + self.sections.len() * 64
+        self.text.len() + self.sections.len() * 64 + self.final_url.as_ref().map_or(0, String::len)
     }
 }
 

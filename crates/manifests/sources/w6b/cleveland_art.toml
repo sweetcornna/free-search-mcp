@@ -1,0 +1,46 @@
+id = "cleveland_art"
+name = "Cleveland Museum of Art Open Access"
+summary = "Cleveland Museum of Art collection search covering artists, object descriptions, dates, techniques and accession numbers."
+aliases = ["clevelandart", "cleveland museum", "克利夫兰艺术博物馆", "克利夫兰美术馆"]
+home_url = "https://openaccess-api.clevelandart.org/"
+tier = 2
+scopes = ["media", "reference"]
+caps = ["search"]
+transport = "plain"
+pool_role = "scope_only"
+limits = { rps = 1.0, burst = 2, concurrency = 2, timeout_ms = 8000, cache_ttl_s = 86400 }
+
+[op.search]
+summary = "Find works of art by title, material, maker or collection keyword."
+method = "GET"
+url = "https://openaccess-api.clevelandart.org/api/artworks/"
+headers = { Accept = "application/json" }
+const_query = { fields = "id,title,creation_date,department,technique,description,creators,url,accession_number" }
+response = "json"
+returns = "records"
+examples = ['source.call("cleveland_art.search", { query: "porcelain", limit: 2 })']
+probe = { params = { query = "porcelain", limit = 2 }, min_results = 1, fixture = "fixtures/w6b/cleveland_art/search/default.json" }
+
+[op.search.params]
+query = { type = "string", required = true, to = "q", doc = "Title, creator, material or keyword" }
+limit = { type = "int", default = 10, min = 1, max = 50, doc = "Maximum artworks" }
+offset = { type = "int", min = 0, to = "skip", doc = "Number of artworks to skip" }
+
+[op.search.map]
+total = ".info.total"
+items = '''(.data // [])[] | select(.url and (.title | first_str)) | {
+  id: .id,
+  title: (.title | collapse_ws),
+  accessionNumber: .accession_number,
+  artists: [(.creators // [])[] | .name | first_str // empty],
+  dateDisplay: .creation_date,
+  department: .department,
+  technique: .technique,
+  description: (.description | strip_tags),
+  url: .url
+}'''
+hit = '''{
+  title: .title,
+  url: .url,
+  snippet: ([(.artists | join(", ")), .dateDisplay, .technique, (.description // "")[:220]] | map(first_str // empty) | join(" · "))
+}'''

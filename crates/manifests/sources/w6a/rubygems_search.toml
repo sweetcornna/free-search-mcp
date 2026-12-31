@@ -1,0 +1,40 @@
+id = "rubygems_search"
+name = "RubyGems Package Search"
+summary = "Search Ruby gems by name or description and find published versions, documentation and source repositories."
+aliases = ["gem search", "Ruby packages", "rubygems.org", "Ruby 软件包"]
+home_url = "https://rubygems.org/"
+tier = 1
+scopes = ["code"]
+caps = ["search"]
+transport = "plain"
+pool_role = "scope_only"
+limits = { rps = 2.0, burst = 4, concurrency = 2, timeout_ms = 6000, cache_ttl_s = 21600, host_bucket = "rubygems.org" }
+
+[op.search]
+summary = "Find Ruby gems by keyword in the RubyGems.org registry."
+method = "GET"
+url = "https://rubygems.org/api/v1/search.json"
+headers = { Accept = "application/json" }
+response = "json"
+returns = "records"
+probe = { params = { query = "sinatra-contrib", limit = 3 }, min_results = 2, fixture = "fixtures/w6a/rubygems_search/search/default.json" }
+examples = ['source.call("rubygems_search.search", { query: "sinatra-contrib", limit: 3 })']
+
+[op.search.params]
+query = { type = "string", required = true, doc = "Gem name or description keywords" }
+limit = { type = "int", default = 10, min = 1, max = 30, in = "none", doc = "Maximum results to return" }
+page = { type = "int", min = 1, doc = "One-based result page of up to 30 gems" }
+
+[op.search.map]
+items = '''.[:$p.limit][] | select(.name and .project_uri) | {
+  name, version, licenses, downloads,
+  description: ((.info // "" | collapse_ws)[0:600]),
+  sourceUrl: .source_code_uri,
+  docsUrl: .documentation_uri,
+  url: .project_uri
+}'''
+hit = '''{
+  title: (.name + " " + .version),
+  url,
+  snippet: .description[0:280]
+}'''

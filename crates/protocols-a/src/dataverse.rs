@@ -14,6 +14,7 @@ use serde_json::{Map, Value, json};
 use std::collections::BTreeMap;
 
 const KIND: &str = "dataverse";
+const MAX_START: u64 = 100_000;
 const DIALECT_KEYS: &[&str] = &["default_type", "subtree"];
 
 pub struct DataverseAdapter {
@@ -37,7 +38,7 @@ impl DataverseAdapter {
             )
             .with_param(
                 Param::new("start", ParamType::Int, "0-based pagination offset")
-                    .with_range(0.0, 100_000.0),
+                    .with_range(0.0, MAX_START as f64),
             )
             .with_param(Param::new(
                 "type",
@@ -79,7 +80,7 @@ impl DataverseAdapter {
     ) -> Result<ProtocolOutput, FsmError> {
         let query = req_str(params, "query")?;
         let limit = opt_limit(params, "limit", 10, 1, 50)?;
-        let start = opt_int(params, "start", 0, 100_000)?;
+        let start = opt_int(params, "start", 0, MAX_START as i64)?;
         let dialect_type = dialect_opt_str(KIND, &cx.dialect, "default_type")?;
         let dialect_subtree = dialect_opt_str(KIND, &cx.dialect, "subtree")?;
 
@@ -163,10 +164,15 @@ impl DataverseAdapter {
         }
 
         let next_cursor = (|| {
-            let cur_start = data.get("start").and_then(Value::as_u64).unwrap_or(0);
+            let requested = start.unwrap_or(0) as u64;
+            let cur_start = data
+                .get("start")
+                .and_then(Value::as_u64)
+                .unwrap_or(requested);
             let total = data.get("total_count").and_then(Value::as_u64)?;
             let next = cur_start.checked_add(consumed as u64)?;
-            (next < total && consumed > 0).then(|| next.to_string())
+            (consumed > 0 && next > requested && next < total && next <= MAX_START)
+                .then(|| next.to_string())
         })();
 
         let mut out = ProtocolOutput::new(KIND, base_url, "search");

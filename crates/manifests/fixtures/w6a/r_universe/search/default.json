@@ -1,0 +1,33 @@
+{
+  "version": 1,
+  "source": "r_universe",
+  "op": "search",
+  "recordedAt": "2026-12-31T09:26:24Z",
+  "exchanges": [
+    {
+      "request": {
+        "method": "GET",
+        "url": "https://r-universe.dev/api/search?limit=2&q=ggplot2",
+        "headersSubset": {
+          "accept": "application/json"
+        },
+        "bodySha256": null
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "cache-control",
+            "public, max-age=600, stale-while-revalidate=86400, stale-if-error=86400"
+          ],
+          [
+            "content-type",
+            "application/json; charset=utf-8"
+          ]
+        ],
+        "bodyText": "{\"results\":[{\"_id\":\"6b12f5265a51d72bd77d89f2\",\"Package\":\"ggplot2\",\"Title\":\"Create Elegant Data Visualisations Using the Grammar of Graphics\",\"Description\":\"A system for 'declaratively' creating graphics, based on\\n\\\"The Grammar of Graphics\\\". You provide the data, tell 'ggplot2'\\nhow to map variables to aesthetics, what graphical primitives\\nto use, and it takes care of the details.\",\"_user\":\"tidyverse\",\"_usedby\":9424,\"_searchresults\":948224,\"_score\":25.256895426894975,\"_uuid\":22032646,\"updated\":1796389828,\"stars\":7032,\"topics\":[\"data-visualisation\",\"visualisation\",\"quarto\"],\"match\":128.10833333333335,\"rank\":3235.618778313804},{\"_id\":\"6b251d70cb0ab3ffb351449c\",\"Package\":\"hrbrthemes\",\"Title\":\"Additional Themes, Theme Components and Utilities for 'ggplot2'\",\"Description\":\"A compilation of extra 'ggplot2' themes, scales and\\nutilities, including a spell check function for plot label\\nfields and an overall emphasis on typography. Copies of the\\n'Google' font 'Roboto Condensed' and the 'Vercel' font 'Geist'\\nare also included.\",\"_user\":\"hrbrmstr\",\"_usedby\":1,\"_score\":9.370586796828768,\"_uuid\":509878,\"updated\":1792206029,\"stars\":1361,\"topics\":[\"data-visualization\",\"datavisualization\",\"ggplot-extension\",\"ggplot2\",\"ggplot2-scales\",\"ggplot2-themes\",\"visualization\"],\"match\":61.569988344988346,\"rank\":576.9469198664489}],\"query\":{\"$text\":{\"$search\":\"ggplot2\",\"$caseSensitive\":false}},\"skip\":0,\"limit\":2,\"total\":1509}",
+        "bodyB64": null
+      }
+    }
+  ]
+}

@@ -5,6 +5,7 @@
 
 use crate::filters::HostClass;
 use crate::rank::Weighting;
+use fsm_core::ext::w1d::runtime_lookups;
 use fsm_core::scopes::{self, ScopeDef};
 use fsm_core::{
     AuthMode, Availability, Config, Freshness, FsmError, PoolRole, Registry, SearchRequest, Source,
@@ -109,6 +110,7 @@ pub struct Plan {
     /// Claimants seated by auto-routing (for the notes).
     pub claimants: Vec<String>,
     pub unknown: Vec<String>,
+    pub ambiguous: Vec<String>,
     pub no_search_op: Vec<String>,
 }
 
@@ -148,6 +150,14 @@ pub fn auto_ok(src: &dyn Source, cfg: &Config) -> bool {
     if !available(src, cfg) {
         return false;
     }
+    if let Some(op) = decl.op("search") {
+        if op.auth == fsm_core::OpAuthOverride::None {
+            return true;
+        }
+        if decl.requires_auth(op) {
+            return keys_present(decl, cfg);
+        }
+    }
     match &decl.auth {
         AuthMode::OptionalKey {
             route_requires_key: true,
@@ -161,7 +171,19 @@ pub fn auto_ok(src: &dyn Source, cfg: &Config) -> bool {
 /// `claims()` guarded against a panicking implementation (a claim test must
 /// never break a search).
 pub fn claim(src: &dyn Source, query: &str, lang: Option<&str>) -> f32 {
-    match catch_unwind(AssertUnwindSafe(|| src.claims(query, lang))) {
+    if release_query(src.decl(), query).is_some() {
+        return 1.0;
+    }
+    source_claim(src, query, lang)
+}
+
+fn source_claim(src: &dyn Source, query: &str, lang: Option<&str>) -> f32 {
+    match catch_unwind(AssertUnwindSafe(|| {
+        if package_lookup(src.decl(), query).is_some() {
+            return 1.0;
+        }
+        src.claims(query, lang)
+    })) {
         Ok(c) if c.is_finite() && c > 0.0 => c,
         Ok(_) => 0.0,
         Err(_) => {
@@ -169,6 +191,43 @@ pub fn claim(src: &dyn Source, query: &str, lang: Option<&str>) -> f32 {
             0.0
         }
     }
+}
+
+/// Share the exact operation between federated search and fast answers.
+/// Direct `source.call` requests retain their original operation and params.
+pub fn direct_lookup(decl: &SourceDecl, query: &str) -> Option<(&'static str, serde_json::Value)> {
+    if let Some(query) = release_query(decl, query) {
+        if decl.id == "rust_releases" && query != "latest" {
+            return Some(("release", serde_json::json!({"version": query})));
+        }
+        // One release per language, even when the caller requests many hits.
+        return Some(("search", serde_json::json!({"query": query})));
+    }
+    package_lookup(decl, query)
+}
+
+fn release_query<'a>(decl: &SourceDecl, query: &'a str) -> Option<std::borrow::Cow<'a, str>> {
+    if !decl.id.ends_with("_releases") {
+        return None;
+    }
+    runtime_lookups(query)
+        .into_iter()
+        .find_map(|(id, q)| (id == decl.id).then_some(q))
+}
+
+/// Match only official runtime feeds, not generic repositories like GitHub Releases.
+pub fn release_product(source: &str) -> Option<&'static str> {
+    let (product, id) = fsm_core::ext::w1d::runtime_release(source.strip_suffix("_releases")?)?;
+    (id == source).then_some(product)
+}
+
+fn package_lookup(decl: &SourceDecl, query: &str) -> Option<(&'static str, serde_json::Value)> {
+    let name = fsm_core::ext::w1d::package_name(&decl.id, query)?;
+    let op = decl.op("package")?;
+    if decl.requires_auth(op) || op.param("name").is_none() {
+        return None;
+    }
+    Some(("package", serde_json::json!({"name": name})))
 }
 
 fn seat(src: &Arc<dyn Source>, role: Role, native: bool, cfg: &Config) -> Seat {
@@ -193,17 +252,7 @@ fn seat(src: &Arc<dyn Source>, role: Role, native: bool, cfg: &Config) -> Seat {
 
 /// Look a caller-named source up by id, then by alias.
 pub fn lookup(reg: &Registry, name: &str) -> Option<Arc<dyn Source>> {
-    let key = name.trim().to_ascii_lowercase();
-    reg.get(&key).or_else(|| {
-        reg.all()
-            .find(|s| {
-                s.decl()
-                    .aliases
-                    .iter()
-                    .any(|a| a.eq_ignore_ascii_case(&key))
-            })
-            .cloned()
-    })
+    reg.resolve_source(name).ok()
 }
 
 /// Direct-fact claimants (M16): sources that claim `query` and can run,
@@ -216,18 +265,57 @@ pub fn claimants(
     cfg: &Config,
     within: Option<&str>,
 ) -> Vec<(Arc<dyn Source>, f32)> {
+    let candidates = reg
+        .all()
+        .filter(|s| within.is_none_or(|w| s.decl().scopes.iter().any(|d| scopes::is_within(d, w))));
+    select_claimants(candidates, query, lang, cfg)
+}
+
+fn select_claimants<'a>(
+    candidates: impl Iterator<Item = &'a Arc<dyn Source>>,
+    query: &str,
+    lang: Option<&str>,
+    cfg: &Config,
+) -> Vec<(Arc<dyn Source>, f32)> {
     if !cfg.auto_route_enabled || query.trim().is_empty() {
         return Vec::new();
     }
-    let mut picks: Vec<(Arc<dyn Source>, f32)> = reg
-        .all()
-        .filter(|s| within.is_none_or(|w| s.decl().scopes.iter().any(|d| scopes::is_within(d, w))))
+    let releases = runtime_lookups(query);
+    let mut picks: Vec<(Arc<dyn Source>, f32)> = candidates
         .filter_map(|s| {
-            let c = claim(s.as_ref(), query, lang);
+            let c = if releases.is_empty() {
+                source_claim(s.as_ref(), query, lang)
+            } else if releases.iter().any(|(id, _)| *id == s.decl().id) {
+                1.0
+            } else {
+                return None;
+            };
             (c > 0.0 && auto_ok(s.as_ref(), cfg)).then(|| (Arc::clone(s), c))
         })
         .collect();
-    picks.sort_by(|a, b| b.1.total_cmp(&a.1));
+    if releases.is_empty() {
+        // An exact owner/repo lookup shouldn't also query package registries
+        // with a repository path. A package version outranks its runtime's EOL.
+        if picks
+            .iter()
+            .any(|(s, score)| s.decl().id == "github_releases" && *score == 1.0)
+        {
+            picks.retain(|(s, _)| {
+                !matches!(
+                    s.decl().id.as_str(),
+                    "endoflife" | "pypi" | "npm" | "crates"
+                )
+            });
+        } else if picks
+            .iter()
+            .any(|(s, score)| is_direct(*score) && matches!(s.decl().id.as_str(), "pypi" | "npm"))
+        {
+            picks.retain(|(s, score)| s.decl().id != "endoflife" || is_direct(*score));
+        }
+        picks.sort_by(|a, b| b.1.total_cmp(&a.1));
+    } else {
+        picks.sort_by_key(|(s, _)| releases.iter().position(|(id, _)| *id == s.decl().id));
+    }
     if let Ok(limit) = usize::try_from(cfg.claim_engine_limit) {
         picks.truncate(limit);
     }
@@ -240,18 +328,17 @@ pub fn claimants(
 fn round_robin(root: &str, srcs: Vec<Arc<dyn Source>>) -> Vec<Arc<dyn Source>> {
     let mut buckets: Vec<(String, Vec<Arc<dyn Source>>)> = Vec::new();
     for s in srcs {
-        let mut subs: Vec<&str> = s
+        let key = s
             .decl()
             .scopes
             .iter()
             .map(String::as_str)
             .filter(|d| *d != root && scopes::is_within(d, root))
-            .collect();
-        subs.sort_unstable();
-        let key = subs.first().copied().unwrap_or("").to_owned();
-        match buckets.iter_mut().find(|(k, _)| *k == key) {
+            .min()
+            .unwrap_or_default();
+        match buckets.iter_mut().find(|(k, _)| k == key) {
             Some((_, v)) => v.push(s),
-            None => buckets.push((key, vec![s])),
+            None => buckets.push((key.to_owned(), vec![s])),
         }
     }
     let mut out = Vec::new();
@@ -284,19 +371,36 @@ pub fn natives(
     cfg: &Config,
     exclude: &[String],
 ) -> Vec<(Arc<dyn Source>, f32)> {
-    let pool: Vec<Arc<dyn Source>> = reg
-        .by_scope(scope.id)
-        .into_iter()
-        .filter(|s| !exclude.contains(&s.decl().id) && auto_ok(s.as_ref(), cfg))
-        .collect();
-    let claimed: Vec<(Arc<dyn Source>, f32)> = claimants(reg, query, lang, cfg, Some(scope.id))
-        .into_iter()
-        .filter(|(s, _)| !exclude.contains(&s.decl().id))
-        .collect();
-    let claimed_ids: HashSet<String> = claimed.iter().map(|(s, _)| s.decl().id.clone()).collect();
+    let mut picks = scope_picks(reg, scope, query, lang, cfg, exclude);
+    picks.retain(|(s, _)| !exclude.contains(&s.decl().id));
+    picks
+}
+
+/// Already-seated claimants retain their score but do not consume a seat
+/// from the additional specialist pool.
+fn scope_picks(
+    reg: &Registry,
+    scope: &ScopeDef,
+    query: &str,
+    lang: Option<&str>,
+    cfg: &Config,
+    taken: &[String],
+) -> Vec<(Arc<dyn Source>, f32)> {
+    let pool = reg.by_scope(scope.id);
+    let claimed = select_claimants(pool.iter(), query, lang, cfg);
+    let additional = claimed
+        .iter()
+        .filter(|(s, _)| !taken.contains(&s.decl().id))
+        .count();
+    if additional >= cfg.scope_engine_limit {
+        return claimed;
+    }
+    let claimed_ids: HashSet<&str> = claimed.iter().map(|(s, _)| s.decl().id.as_str()).collect();
     let (mut scope_native, mut unclaimed_direct): (Vec<_>, Vec<_>) = pool
         .into_iter()
-        .filter(|s| !claimed_ids.contains(&s.decl().id))
+        .filter(|s| !taken.contains(&s.decl().id) && !claimed_ids.contains(s.decl().id.as_str()))
+        .filter(|s| release_product(&s.decl().id).is_none())
+        .filter(|s| auto_ok(s.as_ref(), cfg))
         .partition(|s| s.decl().pool_role != PoolRole::DirectClaimant);
     // Prefer sources whose primary scope (`scopes[0]`) is the requested scope
     // (e.g. `googlenews`, `gdelt`, `bing_news_rss` for `news`) ahead of
@@ -311,20 +415,19 @@ pub fn natives(
             .is_some_and(|first| first == scope.id);
         u8::from(!primary)
     });
-    if scope.parent.is_none() {
+    if scope.parent.is_none() && scopes::children(scope.id).next().is_some() {
         scope_native = round_robin(scope.id, scope_native);
         unclaimed_direct = round_robin(scope.id, unclaimed_direct);
     }
-    let cap = cfg.scope_engine_limit.max(claimed.len());
     claimed
         .into_iter()
         .chain(
             scope_native
                 .into_iter()
                 .chain(unclaimed_direct)
+                .take(cfg.scope_engine_limit - additional)
                 .map(|s| (s, 0.0)),
         )
-        .take(cap)
         .collect()
 }
 
@@ -358,6 +461,7 @@ pub fn build(
         auto_pool: false,
         claimants: Vec::new(),
         unknown: Vec::new(),
+        ambiguous: Vec::new(),
         no_search_op: Vec::new(),
     };
     let named: Vec<&String> = req
@@ -410,11 +514,22 @@ fn explicit(
 ) -> Result<(), FsmError> {
     plan.explicit = true;
     for name in named {
-        let Some(src) = lookup(reg, name) else {
-            plan.unknown.push(name.trim().to_owned());
-            continue;
+        let src = match reg.find_source(name) {
+            Ok(Some(src)) => src,
+            Ok(None) => {
+                plan.unknown.push(name.trim().to_owned());
+                continue;
+            }
+            Err(FsmError::InvalidInput(message)) => {
+                plan.ambiguous.push(message);
+                continue;
+            }
+            Err(e) => return Err(e),
         };
         let decl = src.decl();
+        if plan.seats.iter().any(|s| s.id == decl.id) {
+            continue;
+        }
         if !can_search(decl) {
             plan.no_search_op.push(decl.id.clone());
             continue;
@@ -433,10 +548,10 @@ fn explicit(
         if native {
             plan.weighting.native.insert(decl.id.clone());
         }
-        push_unique(&mut plan.seats, seat(&src, Role::Explicit, native, cfg));
+        plan.seats.push(seat(&src, Role::Explicit, native, cfg));
     }
     if plan.seats.is_empty() {
-        let mut why = Vec::new();
+        let mut why = std::mem::take(&mut plan.ambiguous);
         if !plan.unknown.is_empty() {
             why.push(format!(
                 "unknown source(s) {}; find source ids with catalog.search(...)",
@@ -482,9 +597,17 @@ fn default_pool(plan: &mut Plan, reg: &Registry, cfg: &Config) {
         if let Some(src) = lookup(reg, name)
             && auto_ok(src.as_ref(), cfg)
         {
-            push_unique(&mut plan.seats, seat(&src, Role::Primary, false, cfg));
+            let native = native_to(src.decl(), plan.scope);
+            if native {
+                plan.weighting.native.insert(src.decl().id.clone());
+            }
+            push_unique(&mut plan.seats, seat(&src, Role::Primary, native, cfg));
         }
     }
+}
+
+fn native_to(decl: &SourceDecl, scope: &ScopeDef) -> bool {
+    scope.id != "web" && decl.scopes.iter().any(|s| scopes::is_within(s, scope.id))
 }
 
 fn pooled(
@@ -498,61 +621,52 @@ fn pooled(
     plan.auto_pool = true;
     plan.hedge = cfg.hedge_enabled;
     default_pool(plan, reg, cfg);
-    let taken: Vec<String> = plan.seats.iter().map(|s| s.id.clone()).collect();
-    if plan.scope.id == "web" {
-        for (src, score) in claimants(reg, query, lang, cfg, None) {
-            let id = src.decl().id.clone();
-            if taken.contains(&id) {
-                continue;
-            }
-            plan.weighting.native.insert(id.clone());
-            if is_direct(score) {
-                plan.weighting.direct.insert(id.clone());
-            }
-            plan.claimants.push(id);
-            push_unique(&mut plan.seats, seat(&src, Role::Claimant, true, cfg));
-        }
+    let (role, picks) = if plan.scope.id == "web" {
+        (Role::Claimant, claimants(reg, query, lang, cfg, None))
     } else {
-        for (src, score) in natives(reg, plan.scope, query, lang, cfg, &taken) {
-            let id = src.decl().id.clone();
-            plan.weighting.native.insert(id.clone());
-            if is_direct(score) {
-                plan.weighting.direct.insert(id.clone());
-            }
-            if score > 0.0 {
-                plan.claimants.push(id);
-            }
-            push_unique(&mut plan.seats, seat(&src, Role::Native, true, cfg));
+        let taken: Vec<String> = plan.seats.iter().map(|s| s.id.clone()).collect();
+        (
+            Role::Native,
+            scope_picks(reg, plan.scope, query, lang, cfg, &taken),
+        )
+    };
+    for (src, score) in picks {
+        let id = &src.decl().id;
+        plan.weighting.native.insert(id.clone());
+        if is_direct(score) {
+            plan.weighting.direct.insert(id.clone());
         }
+        if let Some(existing) = plan.seats.iter_mut().find(|s| s.id == *id) {
+            existing.native = true;
+            continue;
+        }
+        if score > 0.0 {
+            plan.claimants.push(id.clone());
+        }
+        plan.seats.push(seat(&src, role, true, cfg));
     }
     let mut extras: Vec<(&String, Role)> = Vec::new();
     if matches!(req.freshness, Some(Freshness::Day | Freshness::Week)) {
         extras.extend(cfg.fresh_engines.iter().map(|id| (id, Role::Fresh)));
     }
     if let Some(l) = lang
-        && let Some(ids) = cfg.locale_engines.get(l)
+        && let Some(tag) = crate::locale::match_language(l, cfg.locale_engines.keys())
     {
-        extras.extend(ids.iter().map(|id| (id, Role::Locale)));
+        extras.extend(cfg.locale_engines[tag].iter().map(|id| (id, Role::Locale)));
     }
     for (name, role) in extras {
         if let Some(src) = lookup(reg, name)
             && auto_ok(src.as_ref(), cfg)
         {
             let id = &src.decl().id;
-            let scope_native = plan.scope.id != "web"
-                && src
-                    .decl()
-                    .scopes
-                    .iter()
-                    .any(|d| scopes::is_within(d, plan.scope.id));
-            let native = scope_native || plan.weighting.native.contains(id);
+            let native = native_to(src.decl(), plan.scope) || plan.weighting.native.contains(id);
             if native {
                 plan.weighting.native.insert(id.clone());
             }
             push_unique(&mut plan.seats, seat(&src, role, native, cfg));
         }
     }
-    if let Some(l) = lang {
+    if let Some(l) = lang.and_then(|tag| tag.split('-').next()) {
         for (lg, id) in LOCALE_ELEVATED {
             if *lg == l && plan.seats.iter().any(|s| s.id == *id) {
                 plan.weighting.native.insert((*id).to_owned());

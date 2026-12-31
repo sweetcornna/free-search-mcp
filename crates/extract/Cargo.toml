@@ -13,6 +13,7 @@ workspace = true
 [dependencies]
 fsm-core.workspace = true
 fsm-net.workspace = true
+fsm-search.workspace = true
 fsm-store.workspace = true
 chardetng.workspace = true
 encoding_rs.workspace = true

@@ -201,6 +201,40 @@ pub fn normalize_pmid(raw: &str) -> Option<String> {
     }
 }
 
+/// PubMed Central metadata can use either the digits or the full PMC identifier.
+pub fn normalize_pmcid(raw: &str) -> Option<String> {
+    use fsm_core::ext::w0c::strip_prefix_ascii_ci;
+
+    let raw = raw.trim();
+    let id = strip_prefix_ascii_ci(raw, "pmcid:")
+        .unwrap_or(raw)
+        .trim_start();
+    let digits = strip_prefix_ascii_ci(id, "PMC")
+        .unwrap_or(id)
+        .trim_start_matches('0');
+    (!digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit()))
+        .then(|| format!("PMC{digits}"))
+}
+
+/// Semantic Scholar paper hashes and typed CorpusId values occupy separate namespaces.
+pub fn normalize_s2(raw: &str) -> Option<String> {
+    use fsm_core::ext::w0c::strip_prefix_ascii_ci;
+
+    let raw = raw.trim();
+    let id = strip_prefix_ascii_ci(raw, "s2:")
+        .or_else(|| strip_prefix_ascii_ci(raw, "s2id:"))
+        .unwrap_or(raw)
+        .trim_start();
+    if id.len() == 40 && id.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return Some(id.to_ascii_lowercase());
+    }
+    let digits = strip_prefix_ascii_ci(id, "corpusid:")
+        .or_else(|| strip_prefix_ascii_ci(id, "corpus id:"))?
+        .trim_start();
+    ((1..=12).contains(&digits.len()) && digits.bytes().all(|b| b.is_ascii_digit()))
+        .then(|| format!("CorpusId:{digits}"))
+}
+
 /// Normalize an OpenAlex work ID (`https://openalex.org/W2100837269` -> `W2100837269`).
 pub fn normalize_openalex(raw: &str) -> Option<String> {
     let mut s = raw.trim();

@@ -77,7 +77,7 @@ impl AntigravityEngine {
                 .with_example(r#"source.call("antigravity.search", {query: "rust async runtime"})"#),
         );
         decl.pool_role = PoolRole::Explicit;
-        decl.auth = AuthMode::None;
+        decl.auth = AuthMode::Login;
         decl.limits = limits;
 
         Self {

@@ -1,0 +1,33 @@
+{
+  "version": 1,
+  "source": "wiktionary_zh",
+  "op": "search",
+  "recordedAt": "2026-12-31T09:21:46Z",
+  "exchanges": [
+    {
+      "request": {
+        "method": "GET",
+        "url": "https://zh.wiktionary.org/w/api.php?action=query&list=search&srsearch=%E6%BC%A2%E5%AD%97&srlimit=2&format=json",
+        "headersSubset": {
+          "accept": "application/json"
+        },
+        "bodySha256": null
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "cache-control",
+            "private, must-revalidate, max-age=0"
+          ],
+          [
+            "content-type",
+            "application/json; charset=utf-8"
+          ]
+        ],
+        "bodyText": "{\"batchcomplete\":\"\",\"continue\":{\"sroffset\":2,\"continue\":\"-||\"},\"query\":{\"searchinfo\":{\"totalhits\":371731},\"search\":[{\"ns\":0,\"title\":\"漢字\",\"pageid\":160205,\"size\":7559,\"wordcount\":1220,\"snippet\":\"(泉漳話) 和國<span class=\\\"searchmatch\\\">漢字</span>／和国<span class=\\\"searchmatch\\\">汉字</span> (héguóhànzì) <span class=\\\"searchmatch\\\">漢字</span>文化圈／<span class=\\\"searchmatch\\\">汉字</span>文化圈 (hànzì wénhuàquān) <span class=\\\"searchmatch\\\">漢字</span>詞／<span class=\\\"searchmatch\\\">汉字</span>词 (hànzìcí) <span class=\\\"searchmatch\\\">漢字</span>詞 (<span class=\\\"searchmatch\\\">漢字</span>): → 日語： <span class=\\\"searchmatch\\\">漢字</span>(かんじ) (kanji) → 沖繩語： <span class=\\\"searchmatch\\\">漢字</span>(かんじ) (kanji) → 朝鮮語：한자(<span class=\\\"searchmatch\\\">漢字</span>) (hanja)\",\"timestamp\":\"2026-12-24T11:14:10Z\"},{\"ns\":0,\"title\":\"漢字語\",\"pageid\":1507624,\"size\":626,\"wordcount\":126,\"snippet\":\"<span class=\\\"searchmatch\\\">漢字</span>語 日語、朝鮮語（韓語）當中以<span class=\\\"searchmatch\\\">漢字</span>詞組成的詞語的總稱 國際音標(幫助): [kã̠ɲ̟d͡ʑiɡo̞] 漢(かん)字(じ)語(ご) • (kanjigo)  日語、朝鮮語（韓語）當中以<span class=\\\"searchmatch\\\">漢字</span>詞組成的詞語的總稱 <span class=\\\"searchmatch\\\">漢字</span>語 (hanja&#039;eo) (諺文 한자어) 한자어 (hanja&#039;eo)的<span class=\\\"searchmatch\\\">漢字</span>\",\"timestamp\":\"2026-12-24T18:37:07Z\"}]}}",
+        "bodyB64": null
+      }
+    }
+  ]
+}

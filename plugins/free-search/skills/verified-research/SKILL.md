@@ -42,7 +42,7 @@ Call `search({ query, scope?, sources?, freshness?, domains?, lang?, limit?, max
   and macro indicator (`"china gdp"`), a city time, a domain, a coin, or an iOS
   app. Records return with their publisher's date and can be cited directly.
 - **Catalog discovery (0 network)**: call `search({ query: "...", scope: "catalog" })`
-  (or `catalog.search(q)` inside `exec`) to discover which of the 500+
+  (or `catalog.search(q)` inside `exec`) to discover which of the 600+
   aggregated sources, 18 protocol adapters, or Host APIs cover a domain
   (regulatory filings, clinical trials, patents, national stats, open-data
   portals, legislation).
@@ -74,7 +74,7 @@ turns and keep intermediate text concise:
 | Structured dates, prices, events | `await web.structured(url)` (JSON-LD `startDate`, `price`, `datePublished`, `dateModified`, OpenGraph, Microdata) |
 | Compare 2–5 URLs for one question | `await web.compare(q, urls)` |
 | Long PDF, DOCX, XLSX, PPTX, EPUB, CSV | `await doc.outline(source)` then `await doc.read(source, { start, length })` |
-| Call any of 500+ cataloged sources | `await source.call("op_id", params)` (inspect ops via `catalog.describe(id)`) |
+| Call any of 600+ cataloged sources | `await source.call("op_id", params)` (inspect ops via `catalog.describe(id)`) |
 | Query a standard protocol endpoint | `await source.protocol(kind, baseUrl, op, params)` (CKAN, Socrata, OAI-PMH, SRU, SPARQL, MediaWiki, RSS/Atom, etc.) |
 | Raw public JSON/text GET/HEAD/POST | `const r = await web.request({ url }); const data = r.json ?? JSON.parse(r.body);` (always `.body` / `.json`) |
 | Check a paper before citing | `await scholar.integrity(doiOrId)` and `await scholar.work(idOrTitle)` (see `scholar-research` skill) |

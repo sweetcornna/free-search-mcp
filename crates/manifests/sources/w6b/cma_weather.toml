@@ -1,0 +1,126 @@
+id = "cma_weather"
+name = "China Meteorological Administration (中国气象局)"
+summary = "China Meteorological Administration observations and forecasts by city, district or station ID, with a station directory by province."
+aliases = ["中国气象局", "中国天气预报", "气象站实况", "cma weather", "weather.cma.cn"]
+home_url = "https://weather.cma.cn/"
+tier = 2
+scopes = ["reference.geo", "gov"]
+caps = ["search"]
+transport = "plain"
+pool_role = "explicit"
+limits = { rps = 2.0, burst = 2, concurrency = 2, timeout_ms = 8000, cache_ttl_s = 600 }
+
+[op.search]
+summary = "Get a named city's current station observations and seven-day forecast with the local update time."
+method = "GET"
+url = "https://weather.cma.cn/api/weather/view"
+headers = { Accept = "application/json" }
+const_query = { stationid = "{pre}" }
+response = "json"
+returns = "records"
+examples = ['source.call("cma_weather.search", { query: "北京天气" })', 'source.call("cma_weather.search", { query: "54433" })']
+probe = { params = { query = "北京" }, min_results = 1, fixture = "fixtures/w6b/cma_weather/search/default.json" }
+
+[[op.search.pre]]
+method = "GET"
+url = "https://weather.cma.cn/api/autocomplete"
+headers = { Accept = "application/json" }
+params = { q = "{query}" }
+response = "json"
+# CMA accepts raw weather phrases, but returns fuzzy suggestions without a province.
+# Prefer exact names to administrative suffix matches. Never break ties by rank.
+bind = '''
+($p.query | collapse_ws | gsub(" "; "") | sub("(天气预报|天气|预报)$"; "")) as $place
+| if .code != 0 then error(.msg)
+  elif ($place | test("^北京(市)?朝阳(区)?$")) then "54433"
+  elif ($place | test("^(辽宁(省)?朝阳(市)?|朝阳市)$")) then "54324"
+  else
+    # Shanghai, Chongqing and Hong Kong are listed as 徐家汇, 沙坪坝 and 香港天文台.
+    ({"上海":"58367", "重庆":"57516", "香港":"45005", "澳门":"45011B"}[$place | sub("(市|特别行政区)$"; "")]) //
+    ([(.data // [])[] | split("|")] as $stations
+     | ($place | sub("[市区县]$"; "")) as $name
+     | [$stations[] | select(.[0] == $place or .[1] == $place) | .[0]] as $exact
+     | (if ($exact | length) > 0 then $exact
+        else [$stations[] | select(.[1] == $name) | .[0]] end | unique) as $ids
+     | if ($ids | length) > 1 then
+         error("同名站点：" + ($ids | join("、")) + "。用 cma_weather.stations 按省份查询，再将站号传给 cma_weather.search 的 query。")
+       else $ids[0] end)
+  end'''
+on_empty = "empty"
+
+[op.search.params]
+query = { type = "string", required = true, in = "none", doc = "Chinese city or district (南京, 北京朝阳区), or a station ID from cma_weather.stations (54433)" }
+limit = { type = "int", min = 1, max = 50, in = "none", doc = "Returns one matching station at most" }
+
+[op.search.map]
+error = 'if .code != 0 then .msg else null end'
+# CMA uses 9999 for missing values. Forecast-only stations can retain an old
+# observation timestamp, so date their forecasts by the first forecast day.
+items = '''
+.data | select(.location.id and .location.name)
+| (.now[]?, .daily[]?[]?) |= if . == 9999 or . == "9999" then null else . end
+| ([.now[]? | values] | length > 0) as $observed
+| {
+  id: .location.id,
+  title: (.location.name + (if $observed then "天气实况与预报" else "天气预报" end)),
+  station: .location,
+  updated: (if $observed then .lastUpdate else null end),
+  current: (if $observed then .now else null end),
+  daily: .daily,
+  url: ("https://weather.cma.cn/api/weather/view?stationid=" + (.location.id | @uri))
+}'''
+hit = '''{
+  title: .title,
+  url: .url,
+  snippet: ([
+    .station.path,
+    (.updated // .daily[0].date),
+    (if .current.temperature != null then (.current.temperature | tostring) + "°C" else null end),
+    (if .current.humidity != null then "湿度 " + (.current.humidity | tostring) + "%" else null end),
+    .current.windDirection,
+    .current.windScale,
+    (if .daily[0].low != null and .daily[0].high != null then (.daily[0].low | tostring) + " 至 " + (.daily[0].high | tostring) + "°C" else null end),
+    .daily[0].dayText
+  ] | map(first_str // empty) | join(" · ")),
+  date: ((.updated // .daily[0].date) | parse_date),
+  dateSource: "api"
+}'''
+
+[op.stations]
+summary = "Find CMA station IDs in a province, municipality, autonomous region or special administrative region. Pass the selected ID to search as query."
+method = "GET"
+url = "https://weather.cma.cn/api/dict/province/{pre}"
+headers = { Accept = "application/json" }
+response = "json"
+returns = "records"
+examples = ['source.call("cma_weather.stations", { province: "北京市", query: "朝阳区" })']
+probe = { params = { province = "北京市", query = "朝阳区" }, min_results = 1, fixture = "fixtures/w6b/cma_weather/stations/default.json" }
+
+[[op.stations.pre]]
+method = "GET"
+url = "https://weather.cma.cn/api/dict/province"
+headers = { Accept = "application/json" }
+response = "json"
+bind = '''
+($p.province | collapse_ws | sub("((维吾尔|壮族|回族)?自治区|特别行政区|省|市)$"; "")) as $province
+| if .code != 0 then error(.msg)
+  else .data | split("|")[] | split(",") | select(.[1] == $province) | .[0] end'''
+on_empty = "empty"
+
+[op.stations.params]
+province = { type = "string", required = true, in = "none", doc = "Chinese province or equivalent, e.g. 北京市, 辽宁, 广西壮族自治区 or 香港特别行政区" }
+query = { type = "string", in = "none", doc = "Optional Chinese station name or substring, e.g. 朝阳" }
+
+[op.stations.map]
+error = "@ref:op.search.map.error"
+items = '''
+(($p.query // "") | collapse_ws | gsub(" "; "") | sub("(天气预报|天气|预报)$"; "")) as $query
+| ($query | sub("[市区县]$"; "")) as $name
+| [.data | split("|")[] | split(",") | select(.[1] | contains($name))]
+| sort_by(.[1] != $query, .[1] != $name)[]
+| {
+  id: .[0],
+  title: .[1],
+  province: ($p.province | collapse_ws),
+  url: ("https://weather.cma.cn/api/weather/view?stationid=" + (.[0] | @uri))
+}'''

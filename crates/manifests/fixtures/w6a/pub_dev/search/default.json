@@ -1,0 +1,33 @@
+{
+  "version": 1,
+  "source": "pub_dev",
+  "op": "search",
+  "recordedAt": "2026-12-31T09:19:55Z",
+  "exchanges": [
+    {
+      "request": {
+        "method": "GET",
+        "url": "https://pub.dev/api/search?q=http",
+        "headersSubset": {
+          "accept": "application/json"
+        },
+        "bodySha256": null
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "cache-control",
+            "no-store, no-cache, must-revalidate"
+          ],
+          [
+            "content-type",
+            "application/json; charset=\"utf-8\""
+          ]
+        ],
+        "bodyText": "{\"packages\":[{\"package\":\"http\"},{\"package\":\"dio\"},{\"package\":\"retry\"},{\"package\":\"http_parser\"},{\"package\":\"oauth2\"},{\"package\":\"chopper\"},{\"package\":\"dio_cache_interceptor\"},{\"package\":\"firebase_performance\"},{\"package\":\"shelf_proxy\"},{\"package\":\"talker_dio_logger\"}],\"next\":\"https://pub.dev/api/search?q=http&page=2\"}",
+        "bodyB64": null
+      }
+    }
+  ]
+}

@@ -1,0 +1,47 @@
+id = "vam_collections"
+name = "Victoria and Albert Museum Collections"
+summary = "V&A museum records for decorative arts, design, fashion, sculpture, photographs and prints with makers and places."
+aliases = ["v&a", "vam museum", "victoria and albert", "维多利亚与艾尔伯特博物馆", "维多利亚和阿尔伯特博物馆"]
+home_url = "https://collections.vam.ac.uk/"
+tier = 2
+scopes = ["media", "reference"]
+caps = ["search"]
+transport = "plain"
+pool_role = "scope_only"
+limits = { rps = 1.0, burst = 2, concurrency = 2, timeout_ms = 8000, cache_ttl_s = 86400 }
+
+[op.search]
+summary = "Search the V&A collection for an object, artist, design or medium."
+method = "GET"
+url = "https://api.vam.ac.uk/v2/objects/search"
+headers = { Accept = "application/json" }
+# The endpoint includes large facet clusters even when requesting a single object.
+const_query = { cluster_size = "1" }
+response = "json"
+returns = "records"
+examples = ['source.call("vam_collections.search", { query: "porcelain", limit: 2 })']
+probe = { params = { query = "porcelain", limit = 2 }, min_results = 1, fixture = "fixtures/w6b/vam_collections/search/default.json" }
+
+[op.search.params]
+query = { type = "string", required = true, to = "q", doc = "Object, artist, design or material" }
+limit = { type = "int", default = 10, min = 1, max = 50, to = "page_size", doc = "Maximum objects per page" }
+page = { type = "int", min = 1, doc = "One-based page number" }
+
+[op.search.map]
+total = ".info.record_count"
+items = '''(.records // [])[] | select(.systemNumber) | {
+  id: .systemNumber,
+  title: ([._primaryTitle, .objectType, .accessionNumber, .systemNumber] | first_str),
+  accessionNumber: .accessionNumber,
+  maker: ._primaryMaker.name,
+  place: ._primaryPlace,
+  dateDisplay: ._primaryDate,
+  location: ._currentLocation.displayName,
+  iiifManifest: ._images._iiif_presentation_url,
+  url: ("https://collections.vam.ac.uk/item/" + .systemNumber + "/")
+}'''
+hit = '''{
+  title: .title,
+  url: .url,
+  snippet: ([.maker, .place, .dateDisplay, .accessionNumber] | map(first_str // empty) | join(" · "))
+}'''

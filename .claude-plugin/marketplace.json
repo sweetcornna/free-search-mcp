@@ -6,13 +6,13 @@
     "url": "https://github.com/sweetcornna"
   },
   "metadata": {
-    "description": "The free-search-mcp project's own marketplace. It holds one plugin: the keyless Rust search, ask, and sandboxed exec MCP server (500+ sources), its verification and scholar-research skills, and its quick-search agent."
+    "description": "The free-search-mcp project's own marketplace. It holds one plugin: the keyless Rust search, ask, and sandboxed exec MCP server (600+ sources), its verification and scholar-research skills, and its quick-search agent."
   },
   "plugins": [
     {
       "name": "free-search",
       "source": "./plugins/free-search",
-      "description": "Local-first Rust web, academic, and specialist search with no API key and no signup. Ships 3 MCP tools (search, exec, and ask over 500+ sources), verified-research and scholar-research skills, and a quick-search agent.",
+      "description": "Local-first Rust web, academic, and specialist search with no API key and no signup. Ships 3 MCP tools (search, exec, and ask over 600+ cataloged sources), verified-research and scholar-research skills, and a quick-search agent.",
       "keywords": [
         "mcp",
         "search",

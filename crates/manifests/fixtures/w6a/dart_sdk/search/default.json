@@ -1,0 +1,29 @@
+{
+  "version": 1,
+  "source": "dart_sdk",
+  "op": "search",
+  "recordedAt": "2026-12-31T12:43:06Z",
+  "exchanges": [
+    {
+      "request": {
+        "method": "GET",
+        "url": "https://storage.googleapis.com/dart-archive/channels/stable/release/latest/VERSION",
+        "headersSubset": {
+          "accept": "application/json"
+        },
+        "bodySha256": null
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "content-type",
+            "application/octet-stream"
+          ]
+        ],
+        "bodyText": "{\"date\":\"2026-12-22\",\"version\":\"3.14.5\",\"revision\":\"5c0d316d3a95d591473122071ac829c1b04b2d23\"}",
+        "bodyB64": null
+      }
+    }
+  ]
+}

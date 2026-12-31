@@ -1,0 +1,33 @@
+{
+  "version": 1,
+  "source": "ile_de_france_data",
+  "op": "search",
+  "recordedAt": "2026-12-31T09:25:20Z",
+  "exchanges": [
+    {
+      "request": {
+        "method": "GET",
+        "url": "https://data.iledefrance.fr/api/explore/v2.1/catalog/datasets?where=search%28*%2C%22transport%22%29&limit=2",
+        "headersSubset": {
+          "accept": "application/json"
+        },
+        "bodySha256": null
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "content-type",
+            "application/json; charset=utf-8"
+          ],
+          [
+            "cache-control",
+            "no-cache, no-store, max-age=0, must-revalidate"
+          ]
+        ],
+        "bodyText": "{\"total_count\":205,\"results\":[{\"dataset_id\":\"stations-de-chemin-de-fer-existantes-etou-en-projet-cdgt2013\",\"metas\":{\"default\":{\"title\":\"Stations de chemin de fer existantes et/ou en projet de la région Île-de-France localisées sur la CDGT du Sdrif approuvé par décret le 27 décembre 2013\",\"description\":\"<p>[Situation 2013] Couche de points recensant l'ensemble des points d'arrêts existants et en projet, retenus pour le Sdrif 2013 : gares ferrées, gares du Grand Paris, stations de métros hors Paris. Cette couche est à utiliser avec les couches de réseaux existants et en projets. </p>\",\"modified\":\"2023-02-07T10:17:10+00:00\",\"publisher\":\"L'Institut Paris Region\",\"records_count\":547}}},{\"dataset_id\":\"autoroutes-et-voies-rapides-simplifiees-en-ile-de-france\",\"metas\":{\"default\":{\"title\":\"Autoroutes et voies rapides (tracé simplifié) en Île-de-France\",\"description\":\"[ Situation 2012 ]  Ce jeu de données contient l'ensemble des autoroutes et voies rapides simplifiées par généralisation. Les discontinuités et arc pendants ont été corrigés Certains tronçons ont été allongés pour assurer une continuité visuelle.<br/><br/><a href=\\\"http://www.iau-idf.fr/fileadmin/DataStorage/IauEtVous/CartesEtDonnees/cartesetdonnees/opendata/MetaPDF/routes_principales_simplifiees.pdf\\\" target=\\\"_blank\\\">Consulter la métadonnée</a>\",\"modified\":\"2021-02-16T11:09:39+00:00\",\"publisher\":\"L'Institut Paris Region\",\"records_count\":41}}}]}",
+        "bodyB64": null
+      }
+    }
+  ]
+}

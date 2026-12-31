@@ -2,11 +2,15 @@
 //!
 //! Port of `src/search_mcp/engines/endoflife.py`.
 
-use crate::facts::{clip, clip_query, ecosystem_hints, iso_day, version_question};
+use crate::facts::{
+    clip, clip_query, ecosystem_hints, iso_day, lifecycle_question, runtime_products,
+    version_question,
+};
 use crate::http::{
     CallBudget, build_source_decl, encode_path_segment, get_json, get_json_opt, hits_output,
     is_fatal_fanout_error, make_hit, parse_search_params,
 };
+use fsm_core::ext::w1d::{historical_release, runtime_release};
 use fsm_core::{
     Availability, Config, FsmError, Hit, PoolRole, ProbeSpec, Source, SourceDecl, SourceDeps,
     SourceLimits, SrcCx, SrcOutput,
@@ -26,7 +30,7 @@ const CATALOGUE_TTL: Duration = Duration::from_secs(24 * 3600);
 static WORD_RE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"[A-Za-z0-9][A-Za-z0-9.+#-]*").expect("eol word regex"));
 static VERSION_RE: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"\b\d+(?:\.\d+)*\b").expect("eol version regex"));
+    LazyLock::new(|| Regex::new(r"[0-9]+(?:\.[0-9]+)*").expect("eol version regex"));
 
 fn normalize_key(text: &str) -> String {
     text.to_ascii_lowercase()
@@ -73,6 +77,16 @@ pub fn match_products(query: &str, index: &HashMap<String, String>) -> Vec<Strin
         .find_iter(query)
         .map(|m| m.as_str())
         .filter(|w| w.len() > 1)
+        .map(|word| {
+            // A runtime and its version can share a word, e.g. Python3.9.
+            if let Some(i) = word.find(|c: char| c.is_ascii_digit())
+                && word[i..].bytes().all(|b| b.is_ascii_digit() || b == b'.')
+                && let Some((product, _)) = runtime_release(&word[..i].to_ascii_lowercase())
+            {
+                return product;
+            }
+            word
+        })
         .collect();
     let mut found: Vec<String> = Vec::new();
     for span in [2usize, 1usize] {
@@ -259,7 +273,11 @@ fn format_cycles(releases: &[&serde_json::Map<String, Value>], wanted: &HashSet<
     let mut rest = Vec::new();
     for &r in releases {
         let name = val_to_str(r.get("name"));
-        if wanted.contains(name.as_str()) {
+        // 3.10.1 belongs to cycle 3.10, never to 3.1.
+        if wanted.iter().any(|v| {
+            v.strip_prefix(&name)
+                .is_some_and(|suffix| suffix.is_empty() || suffix.starts_with('.'))
+        }) {
             asked.push(r);
         } else {
             rest.push(r);
@@ -298,12 +316,24 @@ impl Source for EndOfLifeEngine {
 
     fn claims(&self, query: &str, _lang: Option<&str>) -> f32 {
         let q = clip_query(query);
-        if !version_question(q) {
+        if !version_question(q) || (historical_release(q) && !lifecycle_question(q)) {
             return 0.0;
+        }
+        // Rust alone refers to the language. Rust followed by a crate name
+        // still routes through the Cargo ecosystem below.
+        if !runtime_products(q).is_empty() {
+            return 1.0;
         }
         let hints = ecosystem_hints(q);
         let disallowed = hints.iter().any(|h| !matches!(*h, "pypi" | "npm" | "go"));
-        if disallowed { 0.0 } else { 1.0 }
+        if disallowed {
+            0.0
+        } else if !lifecycle_question(q) && (hints.contains("pypi") || hints.contains("npm")) {
+            // The ecosystem's own lifecycle is background for a package request.
+            0.5
+        } else {
+            1.0
+        }
     }
 
     fn availability(&self, _cfg: &Config) -> Availability {

@@ -1,0 +1,33 @@
+{
+  "version": 1,
+  "source": "wikisource_es",
+  "op": "search",
+  "recordedAt": "2026-12-31T09:24:07Z",
+  "exchanges": [
+    {
+      "request": {
+        "method": "GET",
+        "url": "https://es.wikisource.org/w/api.php?action=query&list=search&srsearch=Cervantes&srlimit=2&format=json",
+        "headersSubset": {
+          "accept": "application/json"
+        },
+        "bodySha256": null
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "cache-control",
+            "private, must-revalidate, max-age=0"
+          ],
+          [
+            "content-type",
+            "application/json; charset=utf-8"
+          ]
+        ],
+        "bodyText": "{\"batchcomplete\":\"\",\"continue\":{\"sroffset\":2,\"continue\":\"-||\"},\"query\":{\"searchinfo\":{\"totalhits\":1207},\"search\":[{\"ns\":0,\"title\":\"A Cervantes\",\"pageid\":235601,\"size\":1044,\"wordcount\":137,\"snippet\":\"Poesía, Tomo 6 A <span class=\\\"searchmatch\\\">Cervantes</span> de Rubén Darío Descargar como     Tarde del Trópico → A <span class=\\\"searchmatch\\\">Cervantes</span> A <span class=\\\"searchmatch\\\">Cervantes</span> 1911Rubén DaríoA <span class=\\\"searchmatch\\\">Cervantes</span> Nota: se ha conservado\",\"timestamp\":\"2026-03-07T22:22:05Z\"},{\"ns\":0,\"title\":\"Miguel de Cervantes Saavedra (Retrato)\",\"pageid\":65689,\"size\":7415,\"wordcount\":1171,\"snippet\":\"esta transcripción se ha respetado la ortografía original. Si Miguel de <span class=\\\"searchmatch\\\">Cervantes</span> Saavedra hubiera florecido en los tiempos de la ignorancia, pudiera disimularse\",\"timestamp\":\"2026-03-05T22:46:31Z\"}]}}",
+        "bodyB64": null
+      }
+    }
+  ]
+}

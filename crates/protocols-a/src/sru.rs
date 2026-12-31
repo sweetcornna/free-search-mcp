@@ -16,6 +16,7 @@ use std::collections::BTreeMap;
 use std::sync::LazyLock;
 
 const KIND: &str = "sru";
+const MAX_START: usize = 10_000;
 const DIALECT_KEYS: &[&str] = &["version", "record_schema", "query_template"];
 
 static CQL_CLAUSE_RE: LazyLock<Regex> = LazyLock::new(|| {
@@ -49,7 +50,7 @@ impl SruAdapter {
             .with_param(
                 Param::new("start", ParamType::Int, "1-based startRecord offset")
                     .with_default(json!(1))
-                    .with_range(1.0, 10_000.0),
+                    .with_range(1.0, MAX_START as f64),
             )
             .with_param(
                 Param::new(
@@ -94,7 +95,7 @@ impl SruAdapter {
     ) -> Result<ProtocolOutput, FsmError> {
         let raw_query = req_str(params, "query")?;
         let limit = opt_limit(params, "limit", 10, 1, 50)?;
-        let start = opt_int(params, "start", 1, 10_000)?.unwrap_or(1) as usize;
+        let start = opt_int(params, "start", 1, MAX_START as i64)?.unwrap_or(1) as usize;
         let dialect_version = dialect_opt_str(KIND, &cx.dialect, "version")?;
         let dialect_schema = dialect_opt_str(KIND, &cx.dialect, "record_schema")?;
         let query_template = dialect_opt_str(KIND, &cx.dialect, "query_template")?;
@@ -164,11 +165,9 @@ impl SruAdapter {
 
         let next_cursor = child_text(root, "nextRecordPosition").filter(|pos| {
             let total = child_text(root, "numberOfRecords").and_then(|s| s.parse::<usize>().ok());
-            match (pos.parse::<usize>().ok(), total) {
-                (Some(p), Some(t)) => p <= t,
-                (Some(_), None) => true,
-                _ => false,
-            }
+            pos.parse::<usize>().is_ok_and(|next| {
+                next > start && next <= MAX_START && total.is_none_or(|count| next <= count)
+            })
         });
 
         let mut out = ProtocolOutput::new(KIND, base_url, "search");

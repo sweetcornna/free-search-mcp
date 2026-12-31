@@ -418,6 +418,10 @@ fn huge_inputs_across_all_11_render_kinds_respect_budget() {
             RenderKind::CatalogList,
             serde_json::to_value(&cats).unwrap(),
         ),
+        (
+            RenderKind::CacheList,
+            json!([{"url": "https://example.org", "title": "Cached page", "snippet": "body"}]),
+        ),
         (RenderKind::InlineImage, serde_json::to_value(&img).unwrap()),
         (
             RenderKind::AskResponse,

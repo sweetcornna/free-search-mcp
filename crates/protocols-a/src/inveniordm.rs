@@ -14,6 +14,7 @@ use serde_json::{Map, Value, json};
 use std::collections::BTreeMap;
 
 const KIND: &str = "inveniordm";
+const MAX_PAGE: u64 = 10_000;
 const DIALECT_KEYS: &[&str] = &["api_prefix", "community"];
 const DEFAULT_API_PREFIX: &str = "/api";
 
@@ -37,7 +38,8 @@ impl InvenioRdmAdapter {
                     .with_range(1.0, 50.0),
             )
             .with_param(
-                Param::new("page", ParamType::Int, "1-based page number").with_range(1.0, 10_000.0),
+                Param::new("page", ParamType::Int, "1-based page number")
+                    .with_range(1.0, MAX_PAGE as f64),
             )
             .with_param(Param::new(
                 "sort",
@@ -62,7 +64,7 @@ impl InvenioRdmAdapter {
     ) -> Result<ProtocolOutput, FsmError> {
         let query = req_str(params, "query")?;
         let limit = opt_limit(params, "limit", 10, 1, 50)?;
-        let page = opt_int(params, "page", 1, 10_000)?;
+        let page = opt_int(params, "page", 1, MAX_PAGE as i64)?;
         let sort = opt_str(params, "sort")?;
 
         let api_prefix = effective_api_prefix(&cx.dialect)?;
@@ -123,14 +125,10 @@ impl InvenioRdmAdapter {
             v.as_u64()
                 .or_else(|| v.get("value").and_then(Value::as_u64))
         });
-        let next_cursor = if has_next_link
-            || total
-                .is_some_and(|t| current_page.saturating_mul(limit as u64) < t && !items.is_empty())
-        {
-            current_page.checked_add(1).map(|next| next.to_string())
-        } else {
-            None
-        };
+        let has_more = has_next_link
+            || total.is_some_and(|t| current_page * (limit as u64) < t && !hits.is_empty());
+        let next_cursor =
+            (has_more && current_page < MAX_PAGE).then(|| (current_page + 1).to_string());
 
         let mut out = ProtocolOutput::new(KIND, base_url, "search");
         out.items = items;

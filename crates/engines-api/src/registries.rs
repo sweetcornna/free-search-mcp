@@ -30,6 +30,10 @@ static GO_MODULE_RE: LazyLock<Regex> = LazyLock::new(|| {
 static VENDOR_NAME_RE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"\b([\w.-]+)/([\w.-]+)\b").expect("regex"));
 
+static DOCKER_QUERY: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?i)\b(docker|dockerhub|container image)\b|容器镜像").expect("Docker query")
+});
+
 static EXTRA_STOP: LazyLock<HashSet<&'static str>> = LazyLock::new(|| {
     [
         "maven",
@@ -440,12 +444,23 @@ impl Source for RegistriesEngine {
     }
 
     fn claims(&self, query: &str, _lang: Option<&str>) -> f32 {
+        let query = fsm_core::text::clip_chars(query, 512);
+        if !version_question(query)
+            || fsm_core::ext::w1d::historical_release(query)
+            || fsm_core::ext::w1d::package_registry(query).is_some()
+        {
+            return 0.0;
+        }
         let hints = ecosystem_hints(query);
-        let has_ours = hints
-            .iter()
-            .any(|h| !matches!(*h, "pypi" | "npm" | "cargo" | "app"));
-        let named = !registry_names(query).is_empty() || GO_MODULE_RE.is_match(query);
-        if version_question(query) && has_ours && named {
+        // Generic words such as "image" and "go" only identify a registry
+        // when accompanied by a container cue or an actual Go module path.
+        let has_ours = hints.iter().any(|h| match *h {
+            "go" => GO_MODULE_RE.is_match(query),
+            "docker" => DOCKER_QUERY.is_match(query),
+            "pypi" | "npm" | "cargo" | "app" => false,
+            _ => true,
+        });
+        if has_ours && (!registry_names(query).is_empty() || GO_MODULE_RE.is_match(query)) {
             1.0
         } else {
             0.0

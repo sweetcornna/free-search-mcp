@@ -1,0 +1,42 @@
+id = "go_packages"
+name = "Go Package Directory"
+summary = "Official pkg.go.dev search for Go packages and API documentation by keyword, with module paths, versions and import counts."
+aliases = ["go packages", "golang packages", "go package search", "Go 包搜索", "Go 文档"]
+home_url = "https://pkg.go.dev/"
+tier = 1
+scopes = ["code", "docs"]
+caps = ["search"]
+transport = "plain"
+pool_role = "scope_only"
+limits = { rps = 2.0, burst = 4, concurrency = 2, timeout_ms = 8000, cache_ttl_s = 3600, host_bucket = "pkg.go.dev" }
+
+[op.search]
+summary = "Find Go package import paths, API documentation and module versions."
+method = "GET"
+url = "https://pkg.go.dev/v1/search"
+headers = { Accept = "application/json" }
+response = "json"
+returns = "records"
+paginate = { style = "cursor", param = "token", max_pages = 3 }
+probe = { params = { query = "echo", limit = 3 }, min_results = 2, fixture = "fixtures/w6a/go_packages/search/default.json" }
+examples = ['source.call("go_packages.search", { query: "echo", limit: 3 })']
+
+[op.search.params]
+query = { type = "string", required = true, to = "q", doc = "Go package name or keywords" }
+limit = { type = "int", default = 10, min = 1, max = 50, doc = "Maximum results to return" }
+cursor = { type = "string", to = "token", doc = "nextCursor from the same query and limit" }
+
+[op.search.map]
+next_cursor = ".nextPageToken"
+items = '''(.items // [])[] | select((.packagePath // "") != "") | {
+  packagePath, modulePath, version,
+  description: (.synopsis // "" | collapse_ws),
+  importedBy: (if .importedByCounts.packages >= 0 then .importedByCounts.packages else null end),
+  url: ("https://pkg.go.dev/" + .packagePath)
+}'''
+hit = '''{
+  title: (.packagePath + " " + (.version // "")),
+  url,
+  snippet: ([.description, (if .importedBy != null then "Imported by " + (.importedBy | tostring) + " packages" else null end)]
+    | map(select(. != null and . != "")) | join(" · "))[0:280]
+}'''

@@ -1,0 +1,43 @@
+id = "dart_sdk"
+name = "Dart SDK Releases"
+summary = "Dart's official SDK archive reports the most recent version, release date and revision on each channel."
+aliases = ["dart sdk", "dart releases", "dart.dev", "Dart 版本"]
+home_url = "https://dart.dev/get-dart/archive"
+tier = 1
+scopes = ["code"]
+caps = ["search", "lookup"]
+transport = "plain"
+pool_role = "direct_claimant"
+limits = { rps = 2.0, burst = 4, concurrency = 2, timeout_ms = 6000, cache_ttl_s = 3600, host_bucket = "storage.googleapis.com" }
+
+[claims]
+patterns = [
+  '(?i)^(?:what(?: is|[’\x27]s) (?:the )?)?(?:dart(?: sdk)? (?:latest |current |stable )*(?:version|release)|(?:latest|current|stable) (?:stable )?(?:(?:version|release) of )?dart(?: sdk)?(?: version| release)?)[?.]?$',
+  '(?i)^(?:请问\s*)?dart\s*(?:sdk)?\s*的?(?:最新|当前)?(?:稳定)?版本?(?:是多少|是什么)?[？?。]?$',
+]
+
+[op.search]
+summary = "Look up the current Dart SDK release. Set channel to request a beta or development build."
+method = "GET"
+url = "https://storage.googleapis.com/dart-archive/channels/{channel}/release/latest/VERSION"
+headers = { Accept = "application/json" }
+response = "json"
+returns = "records"
+probe = { params = { query = "Dart SDK latest version" }, min_results = 1, fixture = "fixtures/w6a/dart_sdk/search/default.json" }
+examples = ['source.call("dart_sdk.search", { channel: "stable" })']
+
+[op.search.params]
+query = { type = "string", in = "none", doc = "Optional Dart version question" }
+channel = { type = "string", in = "path", enum = ["stable", "beta", "dev"], default = "stable", doc = "Dart SDK release channel" }
+
+[op.search.map]
+items = '''select(.version and .date) | {
+  version, revision, channel: $p.channel,
+  published: (.date | parse_date),
+  url: ("https://storage.googleapis.com/dart-archive/channels/" + $p.channel + "/release/latest/VERSION")
+}'''
+hit = '''{
+  title: ("Dart SDK " + .version), url,
+  snippet: ("Dart SDK " + .version + " (" + .channel + "), released " + .published),
+  date: .published, dateSource: "api"
+}'''

@@ -16,7 +16,7 @@ mod waves;
 
 use fsm_core::manifest::{InstanceFileDecl, ManifestDecl};
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::env;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -63,6 +63,7 @@ fn main() {
 
     let mut seen_ids: BTreeMap<String, String> = BTreeMap::new();
     let mut bundle = EmbeddedBundle::default();
+    let mut checked_exprs = HashSet::new();
 
     // 1. Glob sources/**/*.toml (NEVER staging/**)
     let sources_root = manifest_dir.join("sources");
@@ -107,8 +108,14 @@ fn main() {
                 );
             }
 
-            // Compile every jaq filter at build time (S14).
-            let jaq_errs = jaq_check::check_manifest_jaq(&decl);
+            // Expressions only depend on the fixed prelude and globals. Repeated
+            // projections and resolved references need one check per build.
+            let jaq_errs = jaq_check::check_expressions(&decl, |expr| {
+                if checked_exprs.insert(expr.to_owned()) {
+                    jaq_check::check_jaq_expr(expr)?;
+                }
+                Ok(())
+            });
             if !jaq_errs.is_empty() {
                 panic!(
                     "manifest {rel}: jaq compile error(s): {}",

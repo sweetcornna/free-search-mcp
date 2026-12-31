@@ -1,0 +1,92 @@
+id = "arch_packages"
+name = "Arch Linux Official Packages"
+summary = "Binary packages from the official Arch Linux repositories, with versions, descriptions, architectures and licences."
+aliases = ["arch linux packages", "archlinux.org", "pacman search", "Arch 官方软件包"]
+home_url = "https://archlinux.org/packages/"
+tier = 1
+scopes = ["code"]
+caps = ["search", "lookup"]
+transport = "plain"
+pool_role = "scope_only"
+limits = { rps = 2.0, burst = 4, concurrency = 2, timeout_ms = 6000, cache_ttl_s = 21600, host_bucket = "archlinux.org" }
+
+[op.search]
+summary = "Search Arch Linux package names and descriptions. Use arch_packages.package for a known package name."
+method = "GET"
+url = "https://archlinux.org/packages/search/json/"
+headers = { Accept = "application/json" }
+response = "json"
+returns = "records"
+# Arch orders matches alphabetically. Rank at least the default ten candidates
+# before slicing, keeping each server page a whole number of requested pages.
+query_jaq = '''
+(10 / $p.limit | ceil) as $pages
+| [["limit", ($pages * $p.limit)], ["page", ((($p.page - 1) / $pages | floor) + 1)],
+   if $p.repo then ["repo", ($p.repo | collapse_ws | ascii_downcase | split("-") | map((.[:1] | ascii_upcase) + .[1:]) | join("-"))] else empty end]'''
+probe = { params = { query = "ripgrep", limit = 1 }, min_results = 1, fixture = "fixtures/w6a/arch_packages/search/default.json" }
+examples = ['source.call("arch_packages.search", { query: "ripgrep", limit: 3 })']
+
+[op.search.params]
+query = { type = "string", required = true, to = "q", doc = "Package name or description" }
+limit = { type = "int", default = 10, min = 1, max = 50, in = "none", doc = "Maximum results to return" }
+repo = { type = "string", in = "none", doc = "Repository name, e.g. core, extra or multilib" }
+arch = { type = "string", doc = "Architecture, e.g. x86_64 or any" }
+page = { type = "int", default = 1, min = 1, in = "none", doc = "One-based results page, using the same limit for successive pages" }
+
+[op.search.map]
+error = 'if .valid == false then (.errors // "Invalid Arch Linux package query") else null end'
+items = '''
+if $p.name then
+  .results[] | select(.pkgname == ($p.name | collapse_ws | ascii_downcase))
+else
+  ((($p.page - 1) * $p.limit) % .limit) as $offset
+  | .results | sort_by(.pkgname != ($p.query | ascii_downcase))
+  | .[$offset:($offset + $p.limit)][]
+end
+| select(.pkgname and .repo and .arch) | {
+    name: .pkgname,
+    version: ((if .epoch > 0 then (.epoch | tostring) + ":" else "" end) + .pkgver + "-" + .pkgrel),
+    description: (.pkgdesc // ""),
+    repository: .repo,
+    architecture: .arch,
+    licenses: .licenses,
+    updated: (.last_update | parse_date),
+    url: ("https://archlinux.org/packages/" + .repo + "/" + .arch + "/" + .pkgname + "/")
+  }'''
+hit = '''{
+  title: (.name + " " + .version),
+  url,
+  snippet: (.repository + "/" + .architecture + " · " + .description),
+  date: .updated,
+  dateSource: "api"
+}'''
+
+[op.package]
+summary = "Look up an official Arch Linux package by exact name, optionally restricted to a repository and architecture."
+method = "GET"
+url = "https://archlinux.org/packages/search/json/"
+headers = { Accept = "application/json" }
+response = "json"
+returns = "records"
+query_jaq = '''[
+  ["name", ($p.name | collapse_ws | ascii_downcase)],
+  if $p.repo then ["repo", ($p.repo | collapse_ws | ascii_downcase | split("-") | map((.[:1] | ascii_upcase) + .[1:]) | join("-"))] else empty end
+]'''
+probe = { params = { name = "Rust", repo = "extra", arch = "x86_64" }, min_results = 1, fixture = "fixtures/w6a/arch_packages/package/default.json" }
+examples = ['source.call("arch_packages.package", { name: "rust" })']
+
+[op.package.params]
+name = { type = "string", required = true, in = "none", doc = "Exact package name, e.g. rust or python. Converted to lowercase." }
+repo = { type = "string", in = "none", doc = "Repository name, e.g. core, extra or multilib" }
+arch = { type = "string", doc = "Architecture, e.g. x86_64 or any" }
+
+[op.package.map]
+error = "@ref:op.search.map.error"
+items = "@ref:op.search.map.items"
+hit = '''{
+  title: (.name + " " + .version),
+  url,
+  snippet: (.name + " " + .version + " · " + .repository + "/" + .architecture + " · " + .description),
+  date: .updated,
+  dateSource: "api"
+}'''

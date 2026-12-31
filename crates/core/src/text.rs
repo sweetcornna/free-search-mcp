@@ -13,6 +13,18 @@ use serde_json::{Map, Value};
 
 /// Estimated LLM tokens of `text` (see module docs for the exact formula).
 pub fn estimate_tokens(text: &str) -> usize {
+    measure_text(text).1
+}
+
+fn token_count(ascii: usize, other: usize) -> usize {
+    ascii.div_ceil(4) + (2 * other).div_ceil(3)
+}
+
+/// Unicode scalar count and token estimate in one traversal.
+pub(crate) fn measure_text(text: &str) -> (usize, usize) {
+    if text.is_ascii() {
+        return (text.len(), text.len().div_ceil(4));
+    }
     let (mut ascii, mut other) = (0usize, 0usize);
     for c in text.chars() {
         if c.is_ascii() {
@@ -21,7 +33,7 @@ pub fn estimate_tokens(text: &str) -> usize {
             other += 1;
         }
     }
-    ascii.div_ceil(4) + (2 * other).div_ceil(3)
+    (ascii + other, token_count(ascii, other))
 }
 
 /// Estimated tokens of a value's compact JSON serialization.
@@ -31,6 +43,9 @@ pub fn estimate_json_tokens(value: &Value) -> usize {
 
 /// The longest prefix of `s` holding at most `max_chars` characters.
 pub fn clip_chars(s: &str, max_chars: usize) -> &str {
+    if s.len() <= max_chars {
+        return s;
+    }
     match s.char_indices().nth(max_chars) {
         Some((i, _)) => &s[..i],
         None => s,
@@ -48,31 +63,33 @@ const BOUNDARIES: [&str; 8] = ["\n\n", "\n", "。", ". ", "！", "! ", "？", "?
 /// characters at the latest paragraph / line / sentence boundary that lies in
 /// the last 30% of the budget, else hard-cut. Returns `(text, truncated)`.
 pub fn smart_truncate(text: &str, max_chars: usize) -> (String, bool) {
-    if text.chars().count() <= max_chars {
-        return (text.to_owned(), false);
+    match truncated_prefix(text, max_chars) {
+        Some((prefix, _)) => (prefix, true),
+        None => (text.to_owned(), false),
     }
-    (
-        cut_at_boundary(clip_chars(text, max_chars), max_chars * 7 / 10),
-        true,
-    )
 }
 
-fn cut_at_boundary(head: &str, floor_chars: usize) -> String {
-    let mut best: Option<usize> = None; // byte end of the kept part
-    let mut best_chars = 0usize;
-    for sep in BOUNDARIES {
-        if let Some(idx) = head.rfind(sep) {
-            let idx_chars = head[..idx].chars().count();
-            let end_chars = idx_chars + sep.chars().count();
-            if idx_chars >= floor_chars && end_chars > best_chars {
-                best_chars = end_chars;
-                best = Some(idx + sep.len());
-            }
-        }
-    }
-    match best {
-        Some(end) if best_chars > 0 => format!("{}{BOUNDARY_MARKER}", head[..end].trim_end()),
-        _ => format!("{}{HARD_MARKER}", head.trim_end()),
+/// Only allocate on truncation. The offset counts consumed source characters,
+/// including any trimmed separator but excluding the appended marker.
+pub fn truncated_prefix(text: &str, max_chars: usize) -> Option<(String, usize)> {
+    let head = clip_chars(text, max_chars);
+    (head.len() < text.len()).then(|| cut_at_boundary(head, max_chars))
+}
+
+fn cut_at_boundary(head: &str, chars: usize) -> (String, usize) {
+    let floor = clip_chars(head, chars * 7 / 10).len();
+    let end = BOUNDARIES
+        .into_iter()
+        .filter_map(|sep| head[floor..].rfind(sep).map(|i| floor + i + sep.len()))
+        .max();
+    if let Some(end) = end {
+        let prefix = &head[..end];
+        (
+            format!("{}{BOUNDARY_MARKER}", prefix.trim_end()),
+            prefix.chars().count(),
+        )
+    } else {
+        (format!("{}{HARD_MARKER}", head.trim_end()), chars)
     }
 }
 
@@ -88,32 +105,40 @@ pub struct TextCut {
 /// Cut plain text to at most `max_tokens` (markers included, for
 /// `max_tokens >= 8`), preferring paragraph, then line, then sentence breaks.
 pub fn truncate_to_tokens(text: &str, max_tokens: usize) -> TextCut {
-    let tokens = estimate_tokens(text);
-    if tokens <= max_tokens {
-        return TextCut {
-            text: text.to_owned(),
-            truncated: false,
-            tokens,
-        };
-    }
     let budget = max_tokens.saturating_sub(estimate_tokens(BOUNDARY_MARKER));
-    // Largest char prefix within budget (the estimate is monotone in prefix length).
-    let total = text.chars().count();
-    let (mut lo, mut hi) = (0usize, total);
-    while lo < hi {
-        let mid = (lo + hi).div_ceil(2);
-        if estimate_tokens(clip_chars(text, mid)) <= budget {
-            lo = mid;
+    // Remember the longest prefix leaving room for the marker. Only cut
+    // if the input itself exceeds the budget, without scanning its tail.
+    let (mut ascii, mut other) = (0, 0);
+    let mut end = 0;
+    let mut chars = 0;
+    for (i, c) in text.char_indices() {
+        if c.is_ascii() {
+            ascii += 1;
         } else {
-            hi = mid - 1;
+            other += 1;
+        }
+        let used = token_count(ascii, other);
+        if used > max_tokens {
+            let out = if max_tokens < estimate_tokens(HARD_MARKER) {
+                String::new()
+            } else {
+                cut_at_boundary(&text[..end], chars).0
+            };
+            return TextCut {
+                tokens: estimate_tokens(&out),
+                text: out,
+                truncated: true,
+            };
+        }
+        if used <= budget {
+            chars += 1;
+            end = i + c.len_utf8();
         }
     }
-    let out = cut_at_boundary(clip_chars(text, lo), lo * 7 / 10);
-    let tokens = estimate_tokens(&out);
     TextCut {
-        text: out,
-        truncated: true,
-        tokens,
+        text: text.to_owned(),
+        truncated: false,
+        tokens: token_count(ascii, other),
     }
 }
 
