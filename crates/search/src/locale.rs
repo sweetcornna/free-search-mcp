@@ -155,6 +155,43 @@ pub fn query_language(query: &str) -> Option<String> {
         .filter(|l| !l.is_empty())
 }
 
+/// Prefer the most specific supported BCP-47 tag, keeping the provider's spelling.
+pub(crate) fn match_language<'a>(
+    mut requested: &str,
+    supported: impl Iterator<Item = &'a String> + Clone,
+) -> Option<&'a String> {
+    loop {
+        if let Some(tag) = supported
+            .clone()
+            .find(|tag| tag.eq_ignore_ascii_case(requested))
+        {
+            return Some(tag);
+        }
+        requested = requested.rsplit_once('-')?.0;
+    }
+}
+
+/// Translate a locale hint only for the search APIs with a documented
+/// non-BCP-47 parameter. Direct source.call parameters are provider-native.
+pub fn source_language<'a>(
+    source: &str,
+    lang: &'a str,
+    supported: Option<&'a [String]>,
+) -> Option<&'a str> {
+    let primary = lang.split_once('-').map_or(lang, |(code, _)| code);
+    let tag = match source {
+        "grep_app" => return None, // f.lang denotes a programming language.
+        "bluesky" | "cessda_social" | "gnews_api" => primary,
+        "hkex_news" if primary == "zh" => "C",
+        "jp_estat" if primary == "ja" => "J",
+        _ => lang,
+    };
+    match supported {
+        Some(tags) => match_language(tag, tags.iter()).map(String::as_str),
+        None => Some(tag),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     //! Ported from `tests/test_category_native_and_locale.py` (vectors verbatim).

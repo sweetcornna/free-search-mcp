@@ -1,0 +1,29 @@
+{
+  "version": 1,
+  "source": "arch_packages",
+  "op": "search",
+  "recordedAt": "2026-12-31T11:34:42Z",
+  "exchanges": [
+    {
+      "request": {
+        "method": "GET",
+        "url": "https://archlinux.org/packages/search/json/?q=ripgrep&limit=10&page=1",
+        "headersSubset": {
+          "accept": "application/json"
+        },
+        "bodySha256": null
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "content-type",
+            "application/json"
+          ]
+        ],
+        "bodyText": "{\"version\": 2, \"limit\": 10, \"valid\": true, \"results\": [{\"pkgname\": \"repgrep\", \"pkgbase\": \"repgrep\", \"repo\": \"extra\", \"arch\": \"x86_64\", \"pkgver\": \"0.17.1\", \"pkgrel\": \"1\", \"epoch\": 0, \"pkgdesc\": \"An interactive command line replacer for ripgrep\", \"url\": \"https://github.com/acheronfail/repgrep\", \"filename\": \"repgrep-0.17.1-1-x86_64.pkg.tar.zst\", \"compressed_size\": 1352325, \"installed_size\": 3651994, \"build_date\": \"2026-09-02T14:45:21Z\", \"last_update\": \"2026-09-02T14:52:18.105Z\", \"flag_date\": null, \"maintainers\": [\"orhun\", \"alerque\"], \"packager\": \"orhun\", \"groups\": [], \"licenses\": [\"Apache\", \"MIT\", \"Unlicense\"], \"conflicts\": [], \"provides\": [], \"replaces\": [], \"depends\": [\"libgcc\", \"ripgrep\"], \"optdepends\": [], \"makedepends\": [\"asciidoctor\", \"cargo\"], \"checkdepends\": []}, {\"pkgname\": \"ripgrep\", \"pkgbase\": \"ripgrep\", \"repo\": \"extra\", \"arch\": \"x86_64\", \"pkgver\": \"16.0.0\", \"pkgrel\": \"1\", \"epoch\": 0, \"pkgdesc\": \"A search tool that combines the usability of ag with the raw speed of grep\", \"url\": \"https://github.com/BurntSushi/ripgrep\", \"filename\": \"ripgrep-16.0.0-1-x86_64.pkg.tar.zst\", \"compressed_size\": 1466985, \"installed_size\": 4387381, \"build_date\": \"2026-11-25T00:45:21Z\", \"last_update\": \"2026-11-26T15:35:26.753Z\", \"flag_date\": null, \"maintainers\": [\"svenstaro\", \"hcartiaux\", \"carsme\"], \"packager\": \"hcartiaux\", \"groups\": [], \"licenses\": [\"MIT OR Unlicense\"], \"conflicts\": [], \"provides\": [], \"replaces\": [], \"depends\": [\"glibc\", \"libgcc\", \"pcre2\"], \"optdepends\": [], \"makedepends\": [\"rust\"], \"checkdepends\": []}, {\"pkgname\": \"ripgrep-all\", \"pkgbase\": \"ripgrep-all\", \"repo\": \"extra\", \"arch\": \"x86_64\", \"pkgver\": \"0.10.10\", \"pkgrel\": \"3\", \"epoch\": 0, \"pkgdesc\": \"rga: ripgrep, but also search in PDFs, E-Books, Office documents, zip, tar.gz, etc.\", \"url\": \"https://github.com/phiresky/ripgrep-all\", \"filename\": \"ripgrep-all-0.10.10-3-x86_64.pkg.tar.zst\", \"compressed_size\": 2320836, \"installed_size\": 14185656, \"build_date\": \"2026-09-09T15:33:40Z\", \"last_update\": \"2026-09-09T15:39:16.444Z\", \"flag_date\": null, \"maintainers\": [\"freswa\", \"integral\"], \"packager\": \"integral\", \"groups\": [], \"licenses\": [\"AGPL-3.0-or-later\"], \"conflicts\": [], \"provides\": [], \"replaces\": [], \"depends\": [\"bzip2\", \"glibc\", \"libgcc\", \"ripgrep\", \"sqlite\", \"xz\", \"zstd\"], \"optdepends\": [\"ffmpeg: for the ffmpeg adapter\", \"pandoc: for the pandoc adapter\", \"poppler: for the poppler adapter\"], \"makedepends\": [\"cargo\"], \"checkdepends\": [\"pandoc\", \"poppler\"]}], \"num_pages\": 1, \"count\": 3, \"page\": 1}",
+        "bodyB64": null
+      }
+    }
+  ]
+}

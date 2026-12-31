@@ -4,9 +4,10 @@
 //! Ranking order is deterministic: votes sum in first-seen source order,
 //! pages keep their first-seen position, and the final sort is stable.
 
-use fsm_core::Hit;
 use fsm_core::url_canon::{canonical_host, normalize_url, url_key};
+use fsm_core::{Hit, HitKind};
 use regex::Regex;
+use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 use std::sync::LazyLock;
 
@@ -93,23 +94,24 @@ pub fn dedup_by_title(items: Vec<Hit>) -> Vec<Hit> {
 }
 
 fn unique_titles(items: impl Iterator<Item = Hit>) -> impl Iterator<Item = Hit> {
-    let mut keys: Vec<(String, Vec<String>, String)> = Vec::new();
+    let mut by_host: HashMap<String, Vec<(Vec<String>, String)>> = HashMap::new();
     items.filter(move |it| {
-        let t = it.title.to_lowercase().trim().to_owned();
-        if t.is_empty() {
+        // Distinct catalog records often share a title (museum objects, street
+        // addresses, editions). The fusion step already merges identical URLs.
+        if it.kind == HitKind::Record || it.title.trim().is_empty() {
             return true;
         }
-        let host = canonical_host(&it.url);
+        let t = it.title.trim().to_lowercase();
+        let keys = by_host.entry(canonical_host(&it.url)).or_default();
         let nums = digit_runs(&t);
-        let dup = keys.iter().any(|(k_host, k_nums, kt)| {
-            *k_host == host
-                && !(!k_nums.is_empty() && !nums.is_empty() && *k_nums != nums)
+        let dup = keys.iter().any(|(k_nums, kt)| {
+            (k_nums.is_empty() || nums.is_empty() || *k_nums == nums)
                 && token_set_ratio(&t, kt) >= DEDUP_RATIO
         });
         if dup {
             return false;
         }
-        keys.push((host, nums, t));
+        keys.push((nums, t));
         true
     })
 }
@@ -124,31 +126,38 @@ pub fn is_confident(h: &Hit) -> bool {
 }
 
 struct Rep<'a> {
-    hit: Hit,
+    hit: Cow<'a, Hit>,
+    url: String,
     confident: bool,
+    direct_snippet: bool,
     votes: Vec<(&'a str, f64)>,
 }
 
 /// `_absorb`: fold another sighting of the same page into its representative,
 /// field by field.
-fn absorb(rep: &mut Rep<'_>, r: &Hit, url: String) {
-    if r.snippet.chars().count() > rep.hit.snippet.chars().count() {
-        rep.hit.snippet = r.snippet.clone();
+fn absorb(rep: &mut Rep<'_>, r: &Hit, url: String, record: bool) {
+    // The lead quotes a direct lookup verbatim. A longer web excerpt may
+    // describe an older value even when it points to the same record.
+    let direct_snippet = record && !r.snippet.trim().is_empty();
+    if direct_snippet
+        || (!rep.direct_snippet && r.snippet.chars().count() > rep.hit.snippet.chars().count())
+    {
+        rep.hit.to_mut().snippet.clone_from(&r.snippet);
+        rep.direct_snippet = direct_snippet;
     }
-    if rep.hit.title.trim().is_empty() && !r.title.trim().is_empty() {
-        rep.hit.title = r.title.clone();
+    if (record || rep.hit.title.trim().is_empty()) && !r.title.trim().is_empty() {
+        rep.hit.to_mut().title.clone_from(&r.title);
     }
-    if rep.hit.url.starts_with("http://") && url.starts_with("https://") {
-        rep.hit.url = url;
+    if rep.url.starts_with("http://") && url.starts_with("https://") {
+        rep.url = url;
     }
     let confident = is_confident(r);
     if r.date.is_some() && (rep.hit.date.is_none() || (confident && !rep.confident)) {
-        rep.hit.date = r.date.clone();
-        rep.hit.date_source = r.date_source.clone();
+        rep.hit.to_mut().date.clone_from(&r.date);
         rep.confident = confident;
     }
     if rep.hit.extra.is_none() && r.extra.is_some() {
-        rep.hit.extra = r.extra.clone();
+        rep.hit.to_mut().extra.clone_from(&r.extra);
     }
 }
 
@@ -160,18 +169,44 @@ fn absorb(rep: &mut Rep<'_>, r: &Hit, url: String) {
 /// unique buckets, `score` = rounded RRF score, `date_source` normalised to
 /// `"structured"` | `"snippet"` (absent when undated).
 pub fn fuse(buckets: &[(String, Vec<Hit>)], w: &Weighting, limit: usize) -> Vec<Hit> {
+    fuse_buckets(
+        buckets
+            .iter()
+            .map(|(id, hits)| (id.as_str(), hits.as_slice())),
+        w,
+        limit,
+    )
+}
+
+/// The race and the agent lane re-rank borrowed buckets. Only copy hits when
+/// merging additional fields or emitting a result, including during quorum checks.
+pub(crate) fn fuse_buckets<'a>(
+    buckets: impl IntoIterator<Item = (&'a str, &'a [Hit])>,
+    w: &Weighting,
+    limit: usize,
+) -> Vec<Hit> {
     let mut index: HashMap<String, usize> = HashMap::new();
     let mut reps: Vec<Rep<'_>> = Vec::new();
     for (src, hits) in buckets {
-        let src = src.as_str();
         let native = w.native.contains(src);
         let direct = w.direct.contains(src);
         for (pos, h) in hits.iter().enumerate() {
-            let url = normalize_url(&h.url);
+            let mut url = normalize_url(&h.url);
             if url.is_empty() {
                 continue;
             }
-            let key = url_key(&url);
+            let mut key = url_key(&url);
+            // API records can share a document but link to distinct definitions
+            // (e.g. Hoogle's Haddock anchors). Web pages still fuse by page.
+            if h.kind == HitKind::Record
+                && let Some((_, anchor)) = h.url.trim().split_once('#')
+                && !anchor.is_empty()
+            {
+                url.push('#');
+                url.push_str(anchor);
+                key.push('#');
+                key.push_str(anchor);
+            }
             let record = pos == 0 && direct;
             let weight = if record {
                 DIRECT_WEIGHT
@@ -189,19 +224,15 @@ pub fn fuse(buckets: &[(String, Vec<Hit>)], w: &Weighting, limit: usize) -> Vec<
                     } else {
                         rep.votes.push((src, add));
                     }
-                    absorb(rep, h, url);
-                    if record && !h.title.trim().is_empty() {
-                        rep.hit.title = h.title.clone();
-                    }
+                    absorb(rep, h, url, record);
                 }
                 None => {
-                    let mut hit = h.clone();
-                    hit.url = url;
-                    hit.source = src.to_owned();
                     index.insert(key, reps.len());
                     reps.push(Rep {
-                        confident: is_confident(&hit),
-                        hit,
+                        confident: is_confident(h),
+                        direct_snippet: record && !h.snippet.trim().is_empty(),
+                        hit: Cow::Borrowed(h),
+                        url,
                         votes: vec![(src, add)],
                     });
                 }
@@ -217,7 +248,9 @@ pub fn fuse(buckets: &[(String, Vec<Hit>)], w: &Weighting, limit: usize) -> Vec<
     let mut slots: Vec<_> = reps.into_iter().map(Some).collect();
     let ranked = order.into_iter().map(|(i, score)| {
         let rep = slots[i].take().expect("one rank per representative");
-        let mut hit = rep.hit;
+        let mut hit = rep.hit.into_owned();
+        hit.url = rep.url;
+        hit.source = rep.votes[0].0.to_owned();
         hit.sources = rep
             .votes
             .into_iter()

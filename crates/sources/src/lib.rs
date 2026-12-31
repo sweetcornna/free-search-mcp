@@ -59,12 +59,15 @@ fn register_manifests_with_oauth(
 ) -> Result<(), FsmError> {
     let bundle = fsm_manifests::embedded_bundle();
     for em in &bundle.manifests {
-        let src = ManifestSource::new(em.manifest.clone(), deps.clone(), Arc::clone(&oauth));
+        let src = ManifestSource::embedded(&em.manifest, deps.clone(), Arc::clone(&oauth));
         reg.register(Arc::new(src))?;
     }
 
     // Load user overrides from <config_dir>/sources.d/*.toml (DoS lint + S4 isolation).
     let sources_d = deps.cfg.config_dir.join("sources.d");
+    if !sources_d.is_dir() {
+        return Ok(());
+    }
     let mut builtin_ids = fsm_manifests::all_builtin_ids();
     let mut builtin_envs = fsm_manifests::all_builtin_auth_envs();
     for existing in reg.all() {

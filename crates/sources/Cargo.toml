@@ -15,7 +15,6 @@ fsm-core.workspace = true
 fsm-net.workspace = true
 fsm-manifests.workspace = true
 jaq-core.workspace = true
-jaq-std.workspace = true
 jaq-json.workspace = true
 roxmltree.workspace = true
 dom_query.workspace = true

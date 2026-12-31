@@ -21,10 +21,11 @@
 //! `sort = "citations"` / `"recent"` order by count / date (unknown last) with
 //! the relevance score as tie-break, and list retracted works after the rest.
 
-use crate::fuzzy::{default_process, token_sort_ratio};
+use crate::fuzzy::{default_process, ratio, sorted_tokens};
 use crate::merge::Member;
 use bm25::{Embedder, EmbedderBuilder, Language, Scorer};
 use fsm_core::ScholarlyWork;
+use std::borrow::Cow;
 use std::cmp::Ordering;
 
 /// RRF constant.
@@ -123,7 +124,7 @@ pub(crate) fn score_all(query: &str, items: &mut [Ranked], rrf_max: f64, this_ye
         .map(|c| CITATION_WEIGHT * (1.0 + c as f64).ln())
         .collect();
     let neutral = median(known);
-    let q = default_process(query);
+    let q = sorted_tokens(&default_process(query));
     for (r, b) in items.iter_mut().zip(bm) {
         let rrf: f64 = r
             .ranks
@@ -136,12 +137,13 @@ pub(crate) fn score_all(query: &str, items: &mut [Ranked], rrf_max: f64, this_ye
             0.0
         };
         let bm25 = if bm_max > 0.0 { b / bm_max } else { 0.0 };
-        let title_bonus =
-            if !q.is_empty() && token_sort_ratio(&q, &default_process(&r.work.title)) >= 95.0 {
-                TITLE_MATCH_BONUS
-            } else {
-                0.0
-            };
+        let title_bonus = if !q.is_empty()
+            && ratio(&q, &sorted_tokens(&default_process(&r.work.title))) >= 95.0
+        {
+            TITLE_MATCH_BONUS
+        } else {
+            0.0
+        };
         let prior = r
             .work
             .cited_by
@@ -150,11 +152,10 @@ pub(crate) fn score_all(query: &str, items: &mut [Ranked], rrf_max: f64, this_ye
             let age = f64::from((this_year - i32::from(y)).max(0));
             RECENCY_WEIGHT * (1.0 - age / 10.0).max(0.0)
         });
-        let oa = match &r.work.oa {
-            Some(o) if !o.status.trim().is_empty() && !o.status.eq_ignore_ascii_case("closed") => {
-                OA_BONUS
-            }
-            _ => 0.0,
+        let oa = if crate::is_open(&r.work) {
+            OA_BONUS
+        } else {
+            0.0
         };
         let penalty = if r.work.retracted {
             RETRACTION_PENALTY
@@ -165,10 +166,11 @@ pub(crate) fn score_all(query: &str, items: &mut [Ranked], rrf_max: f64, this_ye
     }
 }
 
-fn date_key(w: &ScholarlyWork) -> Option<String> {
+fn date_key(w: &ScholarlyWork) -> Option<Cow<'_, str>> {
     w.published_date
-        .clone()
-        .or_else(|| w.year.map(|y| format!("{y:04}")))
+        .as_deref()
+        .map(Cow::Borrowed)
+        .or_else(|| w.year.map(|y| Cow::Owned(format!("{y:04}"))))
 }
 
 /// Order scored candidates for `mode` (stable: ties keep input order).

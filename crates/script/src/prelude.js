@@ -71,9 +71,9 @@
   const IMAGES = new WeakMapCtor();
   const HOST_ERRORS = new WeakMapCtor();
   // Host list tags tag their elements; a bare element renders as a one-item list.
-  const LIST_ITEM = { __proto__: null, PageList: "PageResult", WorkList: "Work", CatalogList: "CatalogHit" };
-  const ITEM_LIST = { __proto__: null, PageResult: "PageList", Work: "WorkList", CatalogHit: "CatalogList" };
-  const SINGLE = { __proto__: null, Work: "WorkList", CatalogHit: "CatalogList" };
+  const LIST_ITEM = { __proto__: null, PageList: "PageResult", WorkList: "Work", CatalogList: "CatalogHit", CacheList: "CacheHit" };
+  const ITEM_LIST = { __proto__: null, PageResult: "PageList", Work: "WorkList", CatalogHit: "CatalogList", CacheHit: "CacheList" };
+  const SINGLE = { __proto__: null, Work: "WorkList", CatalogHit: "CatalogList", CacheHit: "CacheList" };
   // Tagged values nested in host results, so `.pages`, `.works`, `.search` keep rendering.
   const NESTED = {
     __proto__: null,

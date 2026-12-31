@@ -2,7 +2,7 @@
   "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
   "name": "io.github.sweetcornna/free-search-mcp",
   "title": "Free Search",
-  "description": "Keyless Rust search, ask & exec MCP server: web, 500+ sources, academic OA fulltext, local docs.",
+  "description": "Keyless Rust search, ask & exec MCP server: web, 600+ sources, academic OA fulltext, local docs.",
   "version": "1.1.0",
   "websiteUrl": "https://github.com/sweetcornna/free-search-mcp#readme",
   "repository": {

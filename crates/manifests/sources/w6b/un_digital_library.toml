@@ -1,0 +1,54 @@
+id = "un_digital_library"
+name = "United Nations Digital Library"
+summary = "UN resolutions, reports, statements and publications with multilingual full-text links, including Chinese versions when available."
+aliases = ["un digital library", "digitallibrary.un.org", "un resolutions", "联合国数字图书馆", "联合国文件", "联合国决议"]
+home_url = "https://digitallibrary.un.org/"
+tier = 2
+scopes = ["gov", "reference"]
+caps = ["search", "book"]
+transport = "plain"
+pool_role = "scope_only"
+limits = { rps = 1.0, burst = 2, concurrency = 2, timeout_ms = 8000, cache_ttl_s = 21600 }
+
+[op.search]
+summary = "Search the UN Digital Library, preferring a PDF in the requested language for each record."
+method = "GET"
+url = "https://digitallibrary.un.org/search"
+headers = { Accept = "application/json" }
+const_query = { of = "recjson", ot = "title,imprint,recid,abstract,corporate_name,language,files" }
+response = "json"
+returns = "records"
+examples = ['source.call("un_digital_library.search", { query: "联合国", lang: "zh", limit: 2 })']
+probe = { params = { query = "联合国", lang = "ZH-CN", limit = 2 }, min_results = 1, fixture = "fixtures/w6b/un_digital_library/search/default.json" }
+
+[op.search.params]
+query = { type = "string", required = true, to = "p", doc = "UN document title, subject, symbol or search term" }
+limit = { type = "int", default = 10, min = 1, max = 50, to = "rg", doc = "Maximum library records" }
+lang = { type = "string", default = "en", in = "none", doc = "Preferred PDF language (ar, en, es, fr, ru, zh or regional variants). Falls back to English, then the first available PDF." }
+
+[op.search.map]
+items = '''
+($p.lang | collapse_ws | ascii_downcase | .[:2]) as $lang
+| ({ar: "العربية", en: "English", es: "Español", fr: "Français", ru: "Русский", zh: "中文"}[$lang] // "English") as $preferred
+| .[] | select(.recid and (.title.title | first_str))
+| ("https://digitallibrary.un.org/record/" + (.recid | tostring)) as $record
+| [(.files // [])[] | select(.eformat == ".pdf" and .url) | {language: .description, url: .url}] as $pdfs
+| {
+  id: .recid,
+  title: ([.title.title, .title.subtitle, .title.volume] | map(first_str // empty) | join(" ") | collapse_ws | sub(" /$"; "")),
+  author: ([.corporate_name | arr[] | .name] | first_str),
+  description: ([.abstract | arr[] | .summary] | first_str | strip_tags),
+  date: ([.imprint | arr[] | .date] | first_str | parse_date),
+  files: $pdfs,
+  catalogUrl: $record,
+  url: (([$pdfs[] | select(.language == $preferred) | .url] | first_str)
+    // ([$pdfs[] | select(.language == "English") | .url] | first_str)
+    // $pdfs[0].url // ($record + "/export/recjson"))
+}'''
+hit = '''{
+  title: .title,
+  url: .url,
+  snippet: ([.author, (.files | map(.language | first_str // empty) | unique | join(", ")), (.description // "")[:280], ("UN record " + (.id | tostring))] | map(first_str // empty) | join(" · ")),
+  date: .date,
+  dateSource: "api"
+}'''

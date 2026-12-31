@@ -1,0 +1,45 @@
+id = "nodejs_releases"
+name = "Node.js Releases"
+summary = "Official Node.js distribution index for the latest stable version, LTS codenames, release dates, bundled npm and V8."
+aliases = ["node releases", "node.js releases", "nodejs.org", "Node.js 版本"]
+home_url = "https://nodejs.org/en/download/releases/"
+tier = 1
+scopes = ["code"]
+caps = ["search", "lookup"]
+transport = "plain"
+pool_role = "direct_claimant"
+limits = { rps = 2.0, burst = 4, concurrency = 2, timeout_ms = 6000, cache_ttl_s = 3600, host_bucket = "nodejs.org" }
+
+[op.search]
+summary = "Look up a stable Node.js release, optionally by version or major version. Pre-release builds are excluded."
+method = "GET"
+url = "https://nodejs.org/dist/index.json"
+headers = { Accept = "application/json" }
+response = "json"
+returns = "records"
+probe = { params = { query = "Node.js latest version" }, min_results = 1, fixture = "fixtures/w6a/nodejs_releases/search/default.json" }
+examples = ['source.call("nodejs_releases.search", { query: "22", limit: 3 })']
+
+[op.search.params]
+query = { type = "string", in = "none", doc = "Version such as 22, v22.17.0, LTS, or latest" }
+limit = { type = "int", in = "none", default = 1, min = 1, max = 50, doc = "Maximum stable releases, newest version first" }
+
+[op.search.map]
+items = '''($p.query // "" | ascii_downcase) as $q
+| ([$q | capture("(?<version>[0-9]+(?:[.][0-9]+)*)").version][0] // "") as $wanted
+| [.[] | select(.version | test("^v[0-9]+[.][0-9]+[.][0-9]+$"))
+  | select(($q | contains("lts") | not) or .lts)
+  | select($wanted == "" or .version == ("v" + $wanted) or (.version | startswith("v" + $wanted + ".")))
+][:$p.limit][] | {
+  version: .version[1:], lts, npm, v8,
+  published: (.date | parse_date),
+  url: ("https://nodejs.org/dist/" + .version + "/")
+}'''
+hit = '''{
+  title: ("Node.js " + .version), url,
+  snippet: ("Node.js " + .version + ", released " + .published +
+    (if .lts then " · LTS " + .lts else "" end) +
+    (if .npm then " · npm " + .npm else "" end) +
+    (if .v8 then " · V8 " + .v8 else "" end)),
+  date: .published, dateSource: "api"
+}'''

@@ -1,0 +1,33 @@
+{
+  "version": 1,
+  "source": "wikisource_fr",
+  "op": "search",
+  "recordedAt": "2026-12-31T09:24:04Z",
+  "exchanges": [
+    {
+      "request": {
+        "method": "GET",
+        "url": "https://fr.wikisource.org/w/api.php?action=query&list=search&srsearch=Victor+Hugo&srlimit=2&format=json",
+        "headersSubset": {
+          "accept": "application/json"
+        },
+        "bodySha256": null
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "cache-control",
+            "private, must-revalidate, max-age=0"
+          ],
+          [
+            "content-type",
+            "application/json; charset=utf-8"
+          ]
+        ],
+        "bodyText": "{\"batchcomplete\":\"\",\"continue\":{\"sroffset\":2,\"continue\":\"-||\"},\"query\":{\"searchinfo\":{\"totalhits\":10556},\"search\":[{\"ns\":0,\"title\":\"Les Écrivains/Victor Hugo\",\"pageid\":128329,\"size\":89,\"wordcount\":1472,\"snippet\":\"Mirbeau <span class=\\\"searchmatch\\\">Victor</span> <span class=\\\"searchmatch\\\">Hugo</span> Les Écrivains, E. Flammarion, 1925, première série (p. 72-78). ◄  La noblesse et la littérature Émile Zola  ► collection<span class=\\\"searchmatch\\\">Victor</span> <span class=\\\"searchmatch\\\">Hugo</span>Octave\",\"timestamp\":\"2011-08-29T20:13:16Z\"},{\"ns\":0,\"title\":\"À Victor Hugo\",\"pageid\":186841,\"size\":1279,\"wordcount\":109,\"snippet\":\"<span class=\\\"searchmatch\\\">Victor</span> <span class=\\\"searchmatch\\\">Hugo</span>, poème de Théodore de Banville À <span class=\\\"searchmatch\\\">Victor</span> <span class=\\\"searchmatch\\\">Hugo</span>, poème de Augustine-Malvina Blanchecotte À <span class=\\\"searchmatch\\\">Victor</span> <span class=\\\"searchmatch\\\">Hugo</span>, poème de Antoine Fontaney À <span class=\\\"searchmatch\\\">Victor</span> Hugo\",\"timestamp\":\"2021-02-04T17:44:59Z\"}]}}",
+        "bodyB64": null
+      }
+    }
+  ]
+}

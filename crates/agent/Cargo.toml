@@ -14,6 +14,8 @@ workspace = true
 fsm-core.workspace = true
 fsm-net.workspace = true
 fsm-extract.workspace = true
+fsm-search.workspace = true
+fsm-engines-claims.workspace = true
 tokio.workspace = true
 tokio-util.workspace = true
 futures.workspace = true
@@ -45,6 +47,4 @@ whatlang.workspace = true
 tokio = { workspace = true, features = ["test-util"] }
 wiremock.workspace = true
 fsm-store.workspace = true
-fsm-search.workspace = true
 fsm-surface.workspace = true
-fsm-engines-claims.workspace = true

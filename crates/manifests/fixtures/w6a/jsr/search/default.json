@@ -1,0 +1,33 @@
+{
+  "version": 1,
+  "source": "jsr",
+  "op": "search",
+  "recordedAt": "2026-12-31T09:22:02Z",
+  "exchanges": [
+    {
+      "request": {
+        "method": "GET",
+        "url": "https://api.jsr.io/packages?limit=3&query=dotenv",
+        "headersSubset": {
+          "accept": "application/json"
+        },
+        "bodySha256": null
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "cache-control",
+            "public, max-age=30, s-maxage=300, stale-while-revalidate=900"
+          ],
+          [
+            "content-type",
+            "application/json"
+          ]
+        ],
+        "bodyText": "{\"items\":[{\"scope\":\"bearz\",\"name\":\"dotenv\",\"description\":\"A cross runtime dotenv (.env) library with variable expansion and finer control over parsing and generating .env files.\",\"githubRepository\":{\"id\":948246743,\"owner\":\"bearz-io\",\"name\":\"js-dotenv\",\"updatedAt\":\"2025-03-20T13:29:59.071524Z\",\"createdAt\":\"2025-03-20T13:29:59.071524Z\"},\"runtimeCompat\":{\"browser\":true,\"deno\":true,\"node\":true,\"workerd\":true,\"bun\":true},\"updatedAt\":\"2025-03-20T13:29:59.071524Z\",\"createdAt\":\"2024-11-03T20:56:23.648413Z\",\"versionCount\":4,\"dependencyCount\":0,\"dependentCount\":0,\"score\":100,\"latestVersion\":\"0.1.0\",\"whenFeatured\":null,\"isArchived\":false,\"readmeSource\":\"jsdoc\",\"symbolCount\":null},{\"scope\":\"ende\",\"name\":\"dotenv\",\"description\":\"Parsing and loading environment variables from an `.env` file.\",\"githubRepository\":{\"id\":1417332928,\"owner\":\"theende\",\"name\":\"std\",\"updatedAt\":\"2026-10-17T07:19:31.564754Z\",\"createdAt\":\"2026-10-17T07:19:31.564754Z\"},\"runtimeCompat\":{\"deno\":true,\"node\":false,\"bun\":false},\"updatedAt\":\"2026-10-17T07:24:01.775357Z\",\"createdAt\":\"2026-10-15T03:39:08.905424Z\",\"versionCount\":2,\"dependencyCount\":0,\"dependentCount\":0,\"score\":88,\"latestVersion\":\"2026.10.15\",\"whenFeatured\":null,\"isArchived\":false,\"readmeSource\":\"jsdoc\",\"symbolCount\":7},{\"scope\":\"frostyeti\",\"name\":\"dotenv\",\"description\":\"A dotenv module that can parse .env files into a document, or normal object, expand variables, and stringify documents or objects into a .env content.\",\"githubRepository\":{\"id\":1096843423,\"owner\":\"frostyeti\",\"name\":\"js\",\"updatedAt\":\"2025-12-07T00:12:13.289592Z\",\"createdAt\":\"2025-12-07T00:12:13.289592Z\"},\"runtimeCompat\":{\"browser\":true,\"deno\":true,\"node\":true,\"workerd\":true,\"bun\":true},\"updatedAt\":\"2025-12-08T05:43:39.902034Z\",\"createdAt\":\"2025-12-08T05:42:49.563979Z\",\"versionCount\":2,\"dependencyCount\":0,\"dependentCount\":0,\"score\":100,\"latestVersion\":\"0.0.0-alpha.0.1.0\",\"whenFeatured\":null,\"isArchived\":false,\"readmeSource\":\"readme\",\"symbolCount\":null}],\"total\":9}",
+        "bodyB64": null
+      }
+    }
+  ]
+}

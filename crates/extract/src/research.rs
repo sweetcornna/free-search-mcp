@@ -4,22 +4,23 @@
 //! pages concurrently within `cx.remaining()`, computes the `date_note` (flagging undated
 //! sources and ISO date spans > 365 days), and returns a `ResearchBrief`.
 
+use crate::FetchService;
 use crate::fetch::{MAX_BATCH_CONCURRENCY, fetch_page, outcome_to_page};
-use crate::gnews::GnewsResolver;
-use crate::request::HostRateLimiter;
 use fsm_core::text::estimate_tokens;
+use fsm_core::url_canon::url_key;
 use fsm_core::{
-    CallCx, DocApi, FetchOpts, FsmError, Hit, PageResult, ResearchBrief, ResearchOpts, SearchApi,
-    SearchRequest, SourceDeps,
+    CallCx, FetchOpts, FsmError, Hit, PageResult, ResearchBrief, ResearchOpts, SearchRequest,
+    SearchResponse,
 };
+use fsm_search::{filters::Filters, lead::lead_snippet};
 use futures::future::join_all;
 use jiff::civil::Date;
 use regex::Regex;
-use std::sync::{Arc, LazyLock};
-use tokio::sync::Semaphore;
+use std::collections::HashSet;
+use std::sync::LazyLock;
 
 pub const MIN_DEPTH: u8 = 1;
-pub const MAX_DEPTH: u8 = 8;
+pub const MAX_DEPTH: u8 = MAX_BATCH_CONCURRENCY;
 pub const DATE_SPREAD_WARN_DAYS: i32 = 365;
 
 static ISO_DATE_RE: LazyLock<Regex> = LazyLock::new(|| {
@@ -83,16 +84,62 @@ pub fn compute_date_note(hits: &[Hit], pages_by_slot: &[Option<&PageResult>]) ->
     (!parts.is_empty()).then(|| parts.join(" "))
 }
 
+/// Reject a result only when the fetched page proves it is out of scope.
+/// Keep failed reads in their slots so a later page never inherits their date or title.
+fn filter_pages(
+    search: &mut SearchResponse,
+    slots: &mut Vec<Option<PageResult>>,
+    filters: &Filters,
+) {
+    let today = jiff::ZonedDateTime::now().date();
+    let mut excluded = HashSet::new();
+    for (hit, slot) in search.results.iter().zip(slots.iter()) {
+        if let Some(page) = slot
+            && (!filters.allows_url(&page.url)
+                || filters.outside_window(page.published_date.as_deref(), today))
+        {
+            excluded.insert(url_key(&hit.url));
+            excluded.insert(url_key(&page.url));
+        }
+    }
+    if excluded.is_empty() {
+        return;
+    }
+
+    if let Some(note) = fsm_search::notes::freshness_note(&search.results, filters.freshness) {
+        search.notes.retain(|s| *s != note);
+    }
+    // A redirect target can also have its own snippet below the fetch depth.
+    let before = search.results.len();
+    for index in (0..before).rev() {
+        let page = slots.get(index).and_then(Option::as_ref);
+        if excluded.contains(&url_key(&search.results[index].url))
+            || page.is_some_and(|p| excluded.contains(&url_key(&p.url)))
+        {
+            search.results.remove(index);
+            if index < slots.len() {
+                slots.remove(index);
+            }
+        }
+    }
+    search.lead = lead_snippet(&search.query, &search.results, &HashSet::new());
+    search.agent = None;
+    search.cache_key = None;
+    search.notes.extend(fsm_search::notes::freshness_note(
+        &search.results,
+        filters.freshness,
+    ));
+    search.notes.push(format!(
+        "Excluded {} results after checking the final domain and publication date.",
+        before - search.results.len()
+    ));
+}
+
 /// Run `web.research`: search -> fetch top `depth` pages -> compute `date_note` & tokens.
-#[allow(clippy::too_many_arguments)]
 pub async fn run_research(
+    service: &FetchService,
     query: &str,
     opts: ResearchOpts,
-    deps: &SourceDeps,
-    docs: &Arc<dyn DocApi>,
-    search: &Arc<dyn SearchApi>,
-    gnews: &GnewsResolver,
-    fetch_limiter: Option<&HostRateLimiter>,
     cx: &CallCx,
 ) -> Result<ResearchBrief, FsmError> {
     if query.trim().is_empty() {
@@ -100,69 +147,57 @@ pub async fn run_research(
     }
 
     let depth = opts.depth.clamp(MIN_DEPTH, MAX_DEPTH);
+    let filters = Filters::new(opts.domains.as_deref().unwrap_or_default(), opts.freshness);
 
     let mut req = SearchRequest::new(query);
     if let Some(scope) = opts.scope {
         req.scope = scope;
     }
+    req.sources = opts.sources;
     req.freshness = opts.freshness;
     req.domains = opts.domains;
     req.lang = opts.lang;
     req.limit = (u32::from(depth) * 2).max(u32::from(depth) + 3);
+    req.max_age_hours = opts.max_age_hours;
 
-    let search_resp = search.search(req, cx).await?;
-    let top_hits: Vec<Hit> = search_resp
-        .results
-        .iter()
-        .take(usize::from(depth))
-        .cloned()
-        .collect();
-
-    let sem = Arc::new(Semaphore::new(usize::from(MAX_BATCH_CONCURRENCY)));
-    let fetch_futs = top_hits.iter().map(|hit| {
-        let sem = Arc::clone(&sem);
-        let url = hit.url.clone();
-        let fallback_title = hit.title.clone();
-        async move {
-            let Ok(_permit) = sem.acquire_owned().await else {
-                return None;
-            };
-            let rem = cx.remaining();
-            if rem.is_zero() || cx.cancel.is_cancelled() {
-                return None;
+    let mut search_resp = service.search.search(req, cx).await?;
+    let top_hits = search_resp.results.iter().take(usize::from(depth));
+    let fetch_futs = top_hits.map(|hit| async move {
+        let url = &hit.url;
+        let rem = cx.remaining();
+        if rem.is_zero() || cx.cancel.is_cancelled() {
+            return None;
+        }
+        let mut fetch_opts = FetchOpts::default();
+        fetch_opts.max_age_hours = opts.max_age_hours;
+        let fut = fetch_page(service, url, fetch_opts, cx);
+        match tokio::time::timeout(rem, fut).await {
+            Ok(Ok(outcome)) => {
+                let mut page = outcome_to_page(outcome);
+                if page.url != hit.url {
+                    page.original_url = Some(hit.url.clone());
+                }
+                if page.title.is_empty() {
+                    page.title.clone_from(&hit.title);
+                }
+                Some(page)
             }
-            let fut = fetch_page(
-                &url,
-                FetchOpts::default(),
-                deps,
-                docs,
-                gnews,
-                fetch_limiter,
-                cx,
-            );
-            match tokio::time::timeout(rem, fut).await {
-                Ok(Ok(outcome)) => {
-                    let mut page = outcome_to_page(outcome);
-                    if page.title.is_empty() {
-                        page.title = fallback_title;
-                    }
-                    Some(page)
-                }
-                Ok(Err(e)) => {
-                    tracing::debug!("research skipped {url}: {e}");
-                    None
-                }
-                Err(_) => {
-                    tracing::debug!("research timed out reading {url}");
-                    None
-                }
+            Ok(Err(e)) => {
+                tracing::debug!("research skipped {url}: {e}");
+                None
+            }
+            Err(_) => {
+                tracing::debug!("research timed out reading {url}");
+                None
             }
         }
     });
 
-    let slot_results: Vec<Option<PageResult>> = join_all(fetch_futs).await;
+    let mut slot_results = join_all(fetch_futs).await;
+    filter_pages(&mut search_resp, &mut slot_results, &filters);
+    let top_hits = &search_resp.results[..slot_results.len()];
     let slot_refs: Vec<Option<&PageResult>> = slot_results.iter().map(Option::as_ref).collect();
-    let date_note = compute_date_note(&top_hits, &slot_refs);
+    let date_note = compute_date_note(top_hits, &slot_refs);
 
     let pages: Vec<PageResult> = slot_results.into_iter().flatten().collect();
     let page_tokens: usize = pages.iter().map(|p| p.tokens_estimated).sum();

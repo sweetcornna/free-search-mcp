@@ -1,0 +1,29 @@
+{
+  "version": 1,
+  "source": "hoogle",
+  "op": "search",
+  "recordedAt": "2026-12-31T09:24:25Z",
+  "exchanges": [
+    {
+      "request": {
+        "method": "GET",
+        "url": "https://hoogle.haskell.org/?mode=json&count=3&hoogle=mapMaybe",
+        "headersSubset": {
+          "accept": "application/json"
+        },
+        "bodySha256": null
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "content-type",
+            "application/json"
+          ]
+        ],
+        "bodyText": "[{\"docs\":\"The <a>mapMaybe</a> function is a version of <a>map</a> which can\\nthrow out elements. In particular, the functional argument returns\\nsomething of type <tt><a>Maybe</a> b</tt>. If this is <a>Nothing</a>,\\nno element is added on to the result list. If it is <tt><a>Just</a>\\nb</tt>, then <tt>b</tt> is included in the result list.\\n\\n<h4><b>Examples</b></h4>\\n\\nUsing <tt><a>mapMaybe</a> f x</tt> is a shortcut for\\n<tt><a>catMaybes</a> $ <a>map</a> f x</tt> in most cases:\\n\\n<pre>\\n&gt;&gt;&gt; import GHC.Internal.Text.Read ( readMaybe )\\n\\n&gt;&gt;&gt; let readMaybeInt = readMaybe :: String -&gt; Maybe Int\\n\\n&gt;&gt;&gt; mapMaybe readMaybeInt [\\\"1\\\", \\\"Foo\\\", \\\"3\\\"]\\n[1,3]\\n\\n&gt;&gt;&gt; catMaybes $ map readMaybeInt [\\\"1\\\", \\\"Foo\\\", \\\"3\\\"]\\n[1,3]\\n</pre>\\n\\nIf we map the <a>Just</a> constructor, the entire list should be\\nreturned:\\n\\n<pre>\\n&gt;&gt;&gt; mapMaybe Just [1,2,3]\\n[1,2,3]\\n</pre>\\n\",\"item\":\"<span class=name><s0>mapMaybe</s0></span> :: (a -&gt; Maybe b) -&gt; [a] -&gt; [b]\",\"module\":{\"name\":\"Data.Maybe\",\"url\":\"https://hackage.haskell.org/package/base/docs/Data-Maybe.html\"},\"package\":{\"name\":\"base\",\"url\":\"https://hackage.haskell.org/package/base\"},\"type\":\"\",\"url\":\"https://hackage.haskell.org/package/base/docs/Data-Maybe.html#v:mapMaybe\"},{\"docs\":\"Map values and collect the <a>Just</a> results.\\n\\n<pre>\\nlet f x = if x == \\\"a\\\" then Just \\\"new a\\\" else Nothing\\nmapMaybe f (fromList [(5,\\\"a\\\"), (3,\\\"b\\\")]) == singleton 5 \\\"new a\\\"\\n</pre>\\n\",\"item\":\"<span class=name><s0>mapMaybe</s0></span> :: (a -&gt; Maybe b) -&gt; IntMap a -&gt; IntMap b\",\"module\":{\"name\":\"Data.IntMap.Internal\",\"url\":\"https://hackage.haskell.org/package/containers/docs/Data-IntMap-Internal.html\"},\"package\":{\"name\":\"containers\",\"url\":\"https://hackage.haskell.org/package/containers\"},\"type\":\"\",\"url\":\"https://hackage.haskell.org/package/containers/docs/Data-IntMap-Internal.html#v:mapMaybe\"},{\"docs\":\"Map values and collect the <a>Just</a> results.\\n\\n<pre>\\nlet f x = if x == \\\"a\\\" then Just \\\"new a\\\" else Nothing\\nmapMaybe f (fromList [(5,\\\"a\\\"), (3,\\\"b\\\")]) == singleton 5 \\\"new a\\\"\\n</pre>\\n\",\"item\":\"<span class=name><s0>mapMaybe</s0></span> :: (a -&gt; Maybe b) -&gt; IntMap a -&gt; IntMap b\",\"module\":{\"name\":\"Data.IntMap.Lazy\",\"url\":\"https://hackage.haskell.org/package/containers/docs/Data-IntMap-Lazy.html\"},\"package\":{\"name\":\"containers\",\"url\":\"https://hackage.haskell.org/package/containers\"},\"type\":\"\",\"url\":\"https://hackage.haskell.org/package/containers/docs/Data-IntMap-Lazy.html#v:mapMaybe\"}]",
+        "bodyB64": null
+      }
+    }
+  ]
+}

@@ -11,7 +11,7 @@ use crate::lookup::{Fetched, LookupCx, Provider, rfc3339};
 use crate::merge::{Member, merge_members, prepare_parsed, primary_source};
 use crate::parse::{openalex_work, s2_paper};
 use crate::rank::Ranked;
-use fsm_core::{CallCx, WorkIds};
+use fsm_core::WorkIds;
 use futures::StreamExt;
 use std::collections::BTreeSet;
 
@@ -47,7 +47,7 @@ impl ScholarCore {
         cands: &mut [Ranked],
         picks: &[usize],
         skip: &BTreeSet<Provider>,
-        cx: &CallCx,
+        lcx: LookupCx,
         notes: &mut Vec<String>,
         used: &mut BTreeSet<String>,
     ) -> bool {
@@ -62,6 +62,11 @@ impl ScholarCore {
                 {
                     continue;
                 }
+                let pid = match p {
+                    Provider::OpenAlex => openalex_pid(&c.work.ids),
+                    _ => s2_pid(&c.work.ids),
+                };
+                let Some(pid) = pid else { continue };
                 if let Some(until) = self.bench.until(p, &self.deps, now).await {
                     if benched_note.insert(p) {
                         notes.push(format!(
@@ -72,14 +77,10 @@ impl ScholarCore {
                     }
                     continue;
                 }
-                let pid = match p {
-                    Provider::OpenAlex => openalex_pid(&c.work.ids),
-                    _ => s2_pid(&c.work.ids),
-                };
-                let req = pid.and_then(|pid| match p {
+                let req = match p {
                     Provider::OpenAlex => http.openalex_request(&pid),
                     _ => http.s2_request(&pid),
-                });
+                };
                 if let Some(req) = req {
                     tasks.push((i, p, req));
                 }
@@ -88,11 +89,7 @@ impl ScholarCore {
         if tasks.is_empty() {
             return benched_note.is_empty();
         }
-        let budget = self.timing.enrich_deadline.min(cx.remaining());
-        let lcx = LookupCx {
-            cancel: cx.cancel.child_token(),
-            timeout: budget.max(std::time::Duration::from_millis(1)),
-        };
+        let budget = lcx.remaining();
         let total = tasks.len();
         let http = &http;
         let lcx_ref = &lcx;
@@ -107,6 +104,7 @@ impl ScholarCore {
         loop {
             tokio::select! {
                 biased;
+                () = lcx.cancel.cancelled() => break,
                 next = stream.next() => {
                     let Some((i, p, fetched)) = next else { break };
                     done += 1;

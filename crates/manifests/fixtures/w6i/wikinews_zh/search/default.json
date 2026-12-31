@@ -1,0 +1,33 @@
+{
+  "version": 1,
+  "source": "wikinews_zh",
+  "op": "search",
+  "recordedAt": "2026-12-31T09:24:02Z",
+  "exchanges": [
+    {
+      "request": {
+        "method": "GET",
+        "url": "https://zh.wikinews.org/w/api.php?action=query&list=search&srsearch=%E6%B0%94%E5%80%99&srlimit=2&format=json",
+        "headersSubset": {
+          "accept": "application/json"
+        },
+        "bodySha256": null
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "cache-control",
+            "private, must-revalidate, max-age=0"
+          ],
+          [
+            "content-type",
+            "application/json; charset=utf-8"
+          ]
+        ],
+        "bodyText": "{\"batchcomplete\":\"\",\"continue\":{\"sroffset\":2,\"continue\":\"-||\"},\"query\":{\"searchinfo\":{\"totalhits\":1090},\"search\":[{\"ns\":0,\"title\":\"联合国收到美国退出巴黎气候协定意向书\",\"pageid\":35311,\"size\":1992,\"wordcount\":327,\"snippet\":\"联合国证实，已经收到了美国退出巴黎<span class=\\\"searchmatch\\\">气候</span>协定的意向通知书，“除非发现重新介入的合适条款”。 联合国秘书长古铁雷斯的发言人斯特凡•杜加里克在一份声明中说，古铁雷斯秘书长“欢迎美国重新介入的任何努力。” 美国国务院星期五表示，在彻底退出巴黎<span class=\\\"searchmatch\\\">气候</span>协定前，美国会继续参加国际<span class=\\\"searchmatch\\\">气候</span>变化的谈判。据估计，退出程序前后需要至少三年才能完成。\",\"timestamp\":\"2017-08-25T20:10:46Z\"},{\"ns\":0,\"title\":\"加州州长倡议美国承诺 呼应巴黎气候协议\",\"pageid\":35161,\"size\":2407,\"wordcount\":413,\"snippet\":\"和州府－特别是布朗州长－对川普总统决定退出巴黎<span class=\\\"searchmatch\\\">气候</span>协议的反击。 布朗州长最近被任命为联合国第23届“<span class=\\\"searchmatch\\\">气候</span>变化框架公约”会员国大会的国家和地区的特别顾问。 他上星期向德国汉堡举行的全球公民节成千上万的参与者发送视频信息，邀请他们明年九月来旧金山参加全球<span class=\\\"searchmatch\\\">气候</span>变化峰会，而川普总统上周同时正好抵达汉堡参加20国集团领导人峰会。\",\"timestamp\":\"2017-07-25T20:10:20Z\"}]}}",
+        "bodyB64": null
+      }
+    }
+  ]
+}

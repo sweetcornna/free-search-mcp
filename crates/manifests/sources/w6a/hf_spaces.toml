@@ -1,0 +1,46 @@
+id = "hf_spaces"
+name = "Hugging Face Spaces"
+summary = "Public interactive machine learning demos and applications on Hugging Face, with SDK, popularity and last update."
+aliases = ["huggingface spaces", "hf spaces", "hugging face demos", "机器学习演示"]
+home_url = "https://huggingface.co/spaces"
+tier = 1
+scopes = ["code", "academic.cs"]
+caps = ["search"]
+transport = "plain"
+pool_role = "scope_only"
+limits = { rps = 1.5, burst = 5, concurrency = 3, timeout_ms = 8000, cache_ttl_s = 21600, host_bucket = "huggingface.co" }
+
+[op.search]
+summary = "Find public Gradio, Docker and static Spaces by owner or demo name."
+method = "GET"
+url = "https://huggingface.co/api/spaces"
+headers = { Accept = "application/json" }
+response = "json"
+returns = "records"
+const_query = { expand = ["sdk", "likes", "lastModified", "cardData"] }
+probe = { params = { query = "whisper", limit = 3 }, min_results = 2, fixture = "fixtures/w6a/hf_spaces/search/default.json" }
+examples = ['source.call("hf_spaces.search", { query: "whisper", limit: 3 })']
+
+[op.search.params]
+query = { type = "string", required = true, to = "search", doc = "Space name or owner" }
+limit = { type = "int", default = 10, min = 1, max = 50, doc = "Maximum results to return" }
+sort = { type = "string", default = "likes", enum = ["likes", "lastModified", "trendingScore"], doc = "Order matching Spaces by popularity, update time or trend" }
+
+[op.search.map]
+items = '''.[] | select((.id // "") != "") | {
+  id,
+  title: ((.cardData.title | collapse_ws | select(. != "")) // .id),
+  description: (.cardData.short_description // "" | collapse_ws),
+  sdk, likes,
+  updated: (.lastModified | parse_date),
+  url: ("https://huggingface.co/spaces/" + .id)
+}'''
+hit = '''{
+  kind: "record",
+  title: .title,
+  url,
+  snippet: ([.id, .sdk, ((.likes // 0 | tostring) + " likes"), .description]
+    | map(select(. != null and . != "")) | join(" · "))[0:280],
+  date: .updated,
+  dateSource: "api"
+}'''

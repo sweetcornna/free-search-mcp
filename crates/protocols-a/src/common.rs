@@ -1,8 +1,8 @@
 //! Shared HTTP, XML, HTML, date, DOI, parameter, and dialect utilities for `fsm-protocols-a`.
 
 use fsm_core::{
-    AuthorRef, FsmError, Hit, HttpBytes, HttpRequest, NetCx, OaLocation, ScholarlyWork, SourceDeps,
-    SrcCx, TransportProfile,
+    AuthorRef, FsmError, Hit, HttpBytes, HttpRequest, OaLocation, ScholarlyWork, SourceDeps, SrcCx,
+    TransportProfile,
 };
 use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, utf8_percent_encode};
 use regex::Regex;
@@ -148,7 +148,7 @@ pub async fn send_checked(
     } else {
         cx.timeout
     };
-    let ncx = NetCx::new(cx.cancel.clone(), timeout);
+    let ncx = cx.protocol_net_cx(timeout);
     let resp = deps.net.send(req, TransportProfile::Plain, &ncx).await?;
     if resp.status == 429 {
         return Err(FsmError::RateLimited {
@@ -300,6 +300,14 @@ pub fn opt_str_aliases(
     Ok(None)
 }
 
+/// ProtocolOutput serializes even numeric continuations as strings.
+pub fn cursor_number(value: &Value) -> Option<i64> {
+    match value {
+        Value::String(cursor) => cursor.parse().ok(),
+        _ => value.as_i64(),
+    }
+}
+
 pub fn opt_int(
     map: &Map<String, Value>,
     key: &str,
@@ -309,12 +317,11 @@ pub fn opt_int(
     match map.get(key) {
         None | Some(Value::Null) => Ok(None),
         Some(v) => {
-            let n = v
-                .as_i64()
-                .or_else(|| v.as_u64().and_then(|u| i64::try_from(u).ok()))
-                .ok_or_else(|| {
-                    FsmError::invalid(format!("parameter {key:?} must be an integer"))
-                })?;
+            let n = match key {
+                "offset" | "start" | "page" => cursor_number(v),
+                _ => v.as_i64(),
+            }
+            .ok_or_else(|| FsmError::invalid(format!("parameter {key:?} must be an integer")))?;
             if n < min || n > max {
                 return Err(FsmError::invalid(format!(
                     "parameter {key:?} must be between {min} and {max}, got {n}"

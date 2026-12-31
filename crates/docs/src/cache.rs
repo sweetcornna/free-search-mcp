@@ -9,7 +9,7 @@
 
 use crate::parsed::ParsedDoc;
 use crate::sandbox::FileStamp;
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -21,9 +21,30 @@ pub(crate) enum CacheKey {
 }
 
 struct Entry {
+    // One LRU entry per final URL. Each redirect has its own age: refreshing
+    // the target does not revalidate the links that used to point to it.
     key: CacheKey,
+    aliases: HashMap<String, Instant>,
     doc: Arc<ParsedDoc>,
     at: Instant,
+}
+
+impl Entry {
+    fn seen_at(&self, key: &CacheKey) -> Option<Instant> {
+        if key == &self.key {
+            return Some(self.at);
+        }
+        match key {
+            CacheKey::Remote(url) => self.aliases.get(url).copied(),
+            CacheKey::Local { .. } => None,
+        }
+    }
+
+    fn approx_bytes(&self) -> usize {
+        self.doc.approx_bytes()
+            + self.aliases.len() * size_of::<(String, Instant)>()
+            + self.aliases.keys().map(String::len).sum::<usize>()
+    }
 }
 
 pub(crate) struct ParsedCache {
@@ -44,17 +65,34 @@ impl ParsedCache {
     }
 
     pub(crate) fn get(&self, key: &CacheKey) -> Option<Arc<ParsedDoc>> {
+        self.get_with_age(key, None)
+    }
+
+    pub(crate) fn get_with_age(
+        &self,
+        key: &CacheKey,
+        max_age_s: Option<u64>,
+    ) -> Option<Arc<ParsedDoc>> {
         let mut entries = self
             .entries
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let pos = entries.iter().position(|e| &e.key == key)?;
-        let fresh = match key {
-            CacheKey::Remote(_) => entries[pos].at.elapsed() < self.remote_ttl,
-            CacheKey::Local { .. } => true,
-        };
-        if !fresh {
-            entries.remove(pos);
+        let (pos, at) = entries
+            .iter()
+            .enumerate()
+            .find_map(|(pos, e)| e.seen_at(key).map(|at| (pos, at)))?;
+        let age = at.elapsed();
+        if let CacheKey::Remote(url) = key
+            && age >= self.remote_ttl
+        {
+            if entries[pos].at.elapsed() >= self.remote_ttl {
+                entries.remove(pos);
+            } else {
+                entries[pos].aliases.remove(url);
+            }
+            return None;
+        }
+        if max_age_s.is_some_and(|limit| limit == 0 || age.as_secs() > limit) {
             return None;
         }
         // Most recently used at the back.
@@ -65,29 +103,64 @@ impl ParsedCache {
     }
 
     pub(crate) fn put(&self, key: CacheKey, doc: Arc<ParsedDoc>) {
-        if doc.approx_bytes() > self.max_bytes {
-            return;
-        }
+        self.put_at(key, doc, Instant::now());
+    }
+
+    pub(crate) fn put_at(&self, key: CacheKey, doc: Arc<ParsedDoc>, at: Instant) {
         let mut entries = self
             .entries
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        entries.retain(|e| e.key != key);
-        // A newer stamp of the same local file replaces the old one.
-        if let CacheKey::Local { path, .. } = &key {
-            entries.retain(|e| !matches!(&e.key, CacheKey::Local { path: p, .. } if p == path));
-        }
-        entries.push_back(Entry {
+        let mut aliases = HashMap::new();
+        let key = match &key {
+            CacheKey::Remote(requested) => {
+                let destination = doc.final_url.as_ref().unwrap_or(requested);
+                let target = CacheKey::Remote(destination.clone());
+                // A slow download or parse cannot replace a newer refresh.
+                if entries.iter().any(|e| {
+                    e.seen_at(&key).is_some_and(|seen| seen > at)
+                        || e.seen_at(&target).is_some_and(|seen| seen > at)
+                }) {
+                    return;
+                }
+                // A -> C only detaches A from B. A fresh B replaces the
+                // document shared by every still-valid alias of B.
+                entries.retain_mut(|e| {
+                    e.aliases.remove(requested);
+                    e.aliases.remove(destination);
+                    if e.key == target {
+                        aliases = std::mem::take(&mut e.aliases);
+                        aliases.retain(|_, seen| seen.elapsed() < self.remote_ttl);
+                    }
+                    e.key != key && e.key != target
+                });
+                if requested != destination {
+                    aliases.insert(requested.clone(), at);
+                }
+                target
+            }
+            CacheKey::Local { path, .. } => {
+                // A newer stamp of the same local file replaces the old one.
+                entries.retain(|e| !matches!(&e.key, CacheKey::Local { path: p, .. } if p == path));
+                key
+            }
+        };
+        let entry = Entry {
             key,
+            aliases,
             doc,
-            at: Instant::now(),
-        });
-        let mut total: usize = entries.iter().map(|e| e.doc.approx_bytes()).sum();
+            at,
+        };
+        if entry.approx_bytes() > self.max_bytes {
+            return;
+        }
+        entries.push_back(entry);
+        let mut total: usize = entries.iter().map(Entry::approx_bytes).sum();
         while entries.len() > self.max_entries || total > self.max_bytes {
             let Some(old) = entries.pop_front() else {
                 break;
             };
-            total -= old.doc.approx_bytes();
+            total -= old.approx_bytes();
         }
     }
 
@@ -105,6 +178,7 @@ mod tests {
     fn doc(text: &str) -> Arc<ParsedDoc> {
         Arc::new(ParsedDoc {
             format: DocFormat::Text,
+            final_url: None,
             title: None,
             text: text.to_owned(),
             total_chars: text.chars().count(),

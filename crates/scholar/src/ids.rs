@@ -108,17 +108,23 @@ impl Pid {
     /// The id as a [`WorkIds`] (empty for a title).
     pub fn to_ids(&self) -> WorkIds {
         let mut ids = WorkIds::default();
-        let v = Some(self.value().to_owned());
-        match self {
-            Self::Doi(_) => ids.doi = v,
-            Self::Arxiv(_) => ids.arxiv = v,
-            Self::Pmid(_) => ids.pmid = v,
-            Self::Pmcid(_) => ids.pmcid = v,
-            Self::OpenAlex(_) => ids.openalex = v,
-            Self::S2(_) => ids.s2 = v,
-            Self::Title(_) => {}
-        }
+        self.fill_missing(&mut ids);
         ids
+    }
+
+    /// Retain an exact lookup id when omitted by its registry. A returned id
+    /// always wins (e.g. an S2 paperId obtained by asking for a CorpusId).
+    pub(crate) fn fill_missing(&self, ids: &mut WorkIds) {
+        let slot = match self {
+            Self::Doi(_) => &mut ids.doi,
+            Self::Arxiv(_) => &mut ids.arxiv,
+            Self::Pmid(_) => &mut ids.pmid,
+            Self::Pmcid(_) => &mut ids.pmcid,
+            Self::OpenAlex(_) => &mut ids.openalex,
+            Self::S2(_) => &mut ids.s2,
+            Self::Title(_) => return,
+        };
+        slot.get_or_insert_with(|| self.value().to_owned());
     }
 
     /// `"<kind>:<value>"`, the key works are cached under; `None` for a title.
@@ -201,10 +207,10 @@ fn find_doi(text: &str) -> Option<String> {
     };
     let m = DOI_RE.captures(text)?;
     let full = m.get(1)?;
-    let token_start = text[..full.start()]
-        .rfind(char::is_whitespace)
-        .map_or(0, |i| i + 1);
-    let prefix = text[token_start..full.start()]
+    let prefix = text[..full.start()]
+        .rsplit(char::is_whitespace)
+        .next()
+        .unwrap_or_default()
         .trim_start_matches(['(', '[', '{', '<', '\'', '"'])
         .to_ascii_lowercase();
     let in_http_url = prefix.starts_with("http://") || prefix.starts_with("https://");

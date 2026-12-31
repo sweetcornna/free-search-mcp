@@ -379,6 +379,34 @@ impl Filters {
         }
         f
     }
+
+    pub(crate) fn has_domains(&self) -> bool {
+        !self.include.is_empty() || !self.exclude.is_empty()
+    }
+
+    fn domain_drop(&self, host: &str) -> Option<&'static str> {
+        let matches = |domain: &String| host_matches(host, &[domain]);
+        if !self.include.is_empty() && !self.include.iter().any(matches) {
+            return Some("include_domains");
+        }
+        self.exclude
+            .iter()
+            .any(matches)
+            .then_some("exclude_domains")
+    }
+
+    /// Check only the caller's domain restrictions, including subdomains.
+    pub fn allows_url(&self, url: &str) -> bool {
+        !self.has_domains() || self.domain_drop(&host_of(url)).is_none()
+    }
+
+    /// Whether a known publication date is older than the requested freshness window.
+    pub fn outside_window(&self, date: Option<&str>, today: Date) -> bool {
+        self.freshness.is_some_and(|fr| {
+            date.and_then(|d| age_in_days(d, today))
+                .is_some_and(|age| age > freshness_max_days(fr))
+        })
+    }
 }
 
 /// Why results were dropped, by reason, in first-seen order.
@@ -387,9 +415,13 @@ pub struct Drops(pub Vec<(&'static str, usize)>);
 
 impl Drops {
     pub fn bump(&mut self, reason: &'static str) {
+        self.add(reason, 1);
+    }
+
+    fn add(&mut self, reason: &'static str, count: usize) {
         match self.0.iter_mut().find(|(r, _)| *r == reason) {
-            Some((_, n)) => *n += 1,
-            None => self.0.push((reason, 1)),
+            Some((_, n)) => *n += count,
+            None => self.0.push((reason, count)),
         }
     }
 
@@ -399,9 +431,7 @@ impl Drops {
 
     pub fn merge(&mut self, other: &Drops) {
         for (r, n) in &other.0 {
-            for _ in 0..*n {
-                self.bump(r);
-            }
+            self.add(r, *n);
         }
     }
 
@@ -449,6 +479,9 @@ fn relative_age(s: &str) -> Option<f64> {
         return Some(days);
     }
     // Accept unnormalised CJK relative phrases ("10天前", "3일 전", "2週間前").
+    if !s.contains(['前', '전']) {
+        return None;
+    }
     let norm = extract_date_hint(s, Date::constant(2000, 1, 1))?;
     relative_age_en(&norm)
 }
@@ -527,21 +560,19 @@ pub fn apply(
     today: Date,
 ) -> (Vec<Hit>, Drops) {
     let mut drops = Drops::default();
-    if f.include.is_empty() && f.exclude.is_empty() && f.freshness.is_none() && host_class.is_none()
-    {
+    let needs_host = f.has_domains() || host_class.is_some();
+    if !needs_host && f.freshness.is_none() {
         return (hits, drops);
     }
-    let inc: Vec<&str> = f.include.iter().map(String::as_str).collect();
-    let exc: Vec<&str> = f.exclude.iter().map(String::as_str).collect();
     let mut out = Vec::with_capacity(hits.len());
     for h in hits {
-        let host = host_of(&h.url);
-        if !inc.is_empty() && !host_matches(&host, &inc) {
-            drops.bump("include_domains");
-            continue;
-        }
-        if !exc.is_empty() && host_matches(&host, &exc) {
-            drops.bump("exclude_domains");
+        let host = if needs_host {
+            host_of(&h.url)
+        } else {
+            String::new()
+        };
+        if let Some(reason) = f.domain_drop(&host) {
+            drops.bump(reason);
             continue;
         }
         if let Some(class) = host_class
@@ -551,11 +582,7 @@ pub fn apply(
             drops.bump(class.label());
             continue;
         }
-        if let Some(fr) = f.freshness
-            && let Some(age) = h.date.as_deref().and_then(|d| age_in_days(d, today))
-            && trusted_date(&h)
-            && age > freshness_max_days(fr)
-        {
+        if f.outside_window(h.date.as_deref(), today) && trusted_date(&h) {
             drops.bump("freshness");
             continue;
         }

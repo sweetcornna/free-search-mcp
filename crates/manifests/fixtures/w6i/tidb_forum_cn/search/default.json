@@ -1,0 +1,33 @@
+{
+  "version": 1,
+  "source": "tidb_forum_cn",
+  "op": "search",
+  "recordedAt": "2026-12-31T09:22:23Z",
+  "exchanges": [
+    {
+      "request": {
+        "method": "GET",
+        "url": "https://pingkai.cn/tidbcommunity/forum/search.json?q=%E7%B4%A2%E5%BC%95",
+        "headersSubset": {
+          "accept": "application/json"
+        },
+        "bodySha256": null
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "content-type",
+            "application/json; charset=utf-8"
+          ],
+          [
+            "cache-control",
+            "no-cache, no-store"
+          ]
+        ],
+        "bodyText": "{\"posts\":[{\"id\":1302578,\"created_at\":\"2026-12-31T00:21:21.132Z\",\"like_count\":0,\"blurb\":\"补一个和“索引有没有被使用”容易混淆的点：先确认表的主键是不是聚簇索引，以及 EXPLAIN 里到底是哪一种全扫。 TiDB 的聚簇主键和行数据存在一起，执行计划里对聚簇主键做全范围扫描通常显示为 TableFullScan ，而不是 IndexFullScan 。所以看到 TableFullScan 不代表“表...\",\"post_number\":12,\"topic_id\":1063577},{\"id\":1302577,\"created_at\":\"2026-12-31T00:21:07.634Z\",\"like_count\":0,\"blurb\":\"...onal 里包了远程调用）。如果只在发布窗口出现，优先从这一项查。 2. 大量 DDL/恢复导致 schema 重载慢 TiDB 节点刷新 schema 需要从 schema storage 拉取变更或全量 schema，表/分区很多时耗时会明显上升。报错前后如果刚做过 BR 恢复、批量建表、批量加索引，也容易出现偶发 8027。先看 ADMIN SHOW DDL JOBS; 在报错窗口内有多少 DDL，再观察 tidb_session_schema_lease_error_total{type=\\\"outdated\\\"} 是按实例增长还是全集群增长。 建议的取证顺序（先不调 lease、不先重启）...\",\"post_number\":11,\"topic_id\":1063686}],\"topics\":[{\"id\":1063577,\"title\":\"TiDB 执行计划明明有索引却走全表扫描，是什么原因？\",\"slug\":\"topic\",\"posts_count\":12,\"created_at\":\"2026-12-11T07:41:16.464Z\",\"last_posted_at\":\"2026-12-31T00:21:21.132Z\"},{\"id\":1063686,\"title\":\"Cause: java.sql.SQLException: Information schema is out of date: schema failed to update in 1 lease, please make sure TiDB can connect to TiKV\",\"slug\":\"topic\",\"posts_count\":10,\"created_at\":\"2026-12-16T02:13:13.526Z\",\"last_posted_at\":\"2026-12-31T00:21:07.634Z\"}],\"grouped_search_result\":{\"more_full_page_results\":true,\"term\":\"索引\"}}",
+        "bodyB64": null
+      }
+    }
+  ]
+}

@@ -37,9 +37,10 @@ use fsm_core::{
     CallCx, FsmError, Registry, ScholarQuery, ScholarlyWork, SearchMeta, SourceDeps, WorkIds,
     WorkResult,
 };
+use fsm_search::cache::CacheWrites;
 use lookup::{Bench, Clock, Http, LookupCx, rfc3339};
 use merge::{Member, merge_members};
-use pool::{Deadlines, SourceList};
+use pool::{Deadlines, SourceList, WorkFilters};
 use rank::Ranked;
 use std::collections::{BTreeSet, HashMap};
 use std::sync::Arc;
@@ -56,7 +57,7 @@ pub const MAX_LIMIT: u32 = 50;
 #[derive(Debug, Clone, Copy, PartialEq)]
 #[non_exhaustive]
 pub struct Timing {
-    /// The fan-out returns here when any source has answered with results.
+    /// The fan-out returns here when a source has a result matching the filters.
     pub soft_deadline: Duration,
     /// The fan-out never waits longer (also bounded by the call's deadline).
     pub hard_deadline: Duration,
@@ -88,6 +89,10 @@ pub struct ScholarCore {
     reg: Arc<Registry>,
     deps: SourceDeps,
     bench: Bench,
+    writes: CacheWrites,
+    // A preprint or alternate identifier can resolve to a published DOI.
+    // Track these late-bound rows separately from the API and query caches.
+    work_writes: CacheWrites,
     clock: Clock,
     timing: Timing,
 }
@@ -119,6 +124,8 @@ impl ScholarCore {
             reg,
             deps,
             bench: Bench::default(),
+            writes: CacheWrites::default(),
+            work_writes: CacheWrites::default(),
             clock: lookup::system_clock(),
             timing: Timing::default(),
         }
@@ -165,26 +172,16 @@ impl ScholarCore {
             reg: &self.reg,
             deps: &self.deps,
             bench: &self.bench,
+            writes: &self.writes,
             clock: &self.clock,
-        }
-    }
-
-    pub(crate) fn lookup_cx(&self, cx: &CallCx) -> LookupCx {
-        LookupCx {
-            cancel: cx.cancel.child_token(),
-            timeout: self
-                .timing
-                .lookup_timeout
-                .min(cx.remaining())
-                .max(Duration::from_millis(1)),
         }
     }
 
     /// Scholarly search. A query that is itself an identifier (DOI, arXiv,
     /// PMID, PMCID, OpenAlex / S2 id) is resolved instead of searched,
     /// unless explicit `sources` are given.
-    pub async fn search(&self, q: ScholarQuery, cx: &CallCx) -> Result<WorkResult, FsmError> {
-        let query = q.query.trim().to_owned();
+    pub async fn search(&self, mut q: ScholarQuery, cx: &CallCx) -> Result<WorkResult, FsmError> {
+        let query = q.query.trim();
         if query.is_empty() {
             return Err(FsmError::invalid(
                 "query is empty; pass keywords, a title, a DOI or an arXiv id",
@@ -210,11 +207,32 @@ impl ScholarCore {
         } as usize;
         // Validated up front so an identifier query rejects it too.
         let subscope = pool::checked_subscope(q.subscope.as_deref())?;
-        let pid = classify(&query);
-        if !pid.is_title() && q.sources.as_ref().is_none_or(Vec::is_empty) {
-            return self.search_by_id(&q, pid, subscope.map(|d| d.id), cx).await;
+        if let Some(sources) = &mut q.sources {
+            sources.retain(|source| !source.trim().is_empty());
         }
-        self.keyword_search(&q, &query, sort, limit, cx).await
+        // Bound the whole operation, including cache hits, retraction checks
+        // and writes, under the same call deadline as the network requests.
+        let pid = classify(query);
+        if !pid.is_title() && q.sources.as_ref().is_none_or(Vec::is_empty) {
+            let lookup = self.search_by_id(&q, pid, subscope.map(|d| d.id), cx);
+            return cx.wait_for(lookup).await?;
+        }
+        q.lang = q
+            .lang
+            .as_deref()
+            .map(str::trim)
+            .filter(|lang| !lang.is_empty())
+            .map(str::to_ascii_lowercase);
+        if let Some(domains) = &mut q.domains {
+            for domain in domains.iter_mut() {
+                *domain = domain.trim().to_ascii_lowercase();
+            }
+            domains.retain(|d| !d.is_empty());
+            domains.sort_unstable();
+            domains.dedup();
+        }
+        cx.wait_for(self.keyword_search(&q, sort, limit, cx))
+            .await?
     }
 
     async fn search_by_id(
@@ -225,7 +243,10 @@ impl ScholarCore {
         cx: &CallCx,
     ) -> Result<WorkResult, FsmError> {
         let started = tokio::time::Instant::now();
-        let r = self.resolve_inner(pid, cx).await?;
+        let filters = WorkFilters::new(q, (self.clock)());
+        let r = self
+            .resolve_inner(pid, cx, q.max_age_hours.map(fsm_core::max_age_seconds))
+            .await?;
         if r.work.is_none() && r.upstream_failed {
             return Err(FsmError::upstream(
                 "scholar",
@@ -253,7 +274,7 @@ impl ScholarCore {
         let works: Vec<ScholarlyWork> = r
             .work
             .into_iter()
-            .filter(|w| passes_filters(w, q))
+            .filter(|w| passes_filters(w, q) && filters.allows(w))
             .collect();
         meta.sources = works.first().map(|w| w.sources.clone()).unwrap_or_default();
         meta.elapsed_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
@@ -264,20 +285,28 @@ impl ScholarCore {
     pub(crate) async fn keyword_search(
         &self,
         q: &ScholarQuery,
-        query: &str,
         sort: SortMode,
         limit: usize,
         cx: &CallCx,
     ) -> Result<WorkResult, FsmError> {
         let started = tokio::time::Instant::now();
-        let (members, mut notes) = pool::select(&self.reg, &self.deps.cfg, q)?;
-        let cache_key = search_cache_key(q, query, sort, limit, &members);
-        if let Some(hit) = self.cached_search(&cache_key, query, started).await {
+        let query = q.query.trim();
+        let (members, mut selection_notes) = pool::select(&self.reg, &self.deps.cfg, q)?;
+        let now = (self.clock)();
+        let writer = self
+            .writes
+            .claim_row(&search_cache_key(q, sort, limit, &members, now));
+        let max_age_s = q.max_age_hours.map(fsm_core::max_age_seconds);
+        if let Some(mut hit) = self
+            .cached_search(writer.key(), query, started, max_age_s)
+            .await
+        {
+            hit.meta.notes.splice(..0, selection_notes);
             return Ok(hit);
         }
 
         // Benched providers (an HTTP 429 earlier today) are not searched.
-        let now = (self.clock)();
+        let mut notes = Vec::new();
         let mut kept = Vec::with_capacity(members.len());
         let mut benched_any = false;
         for m in members {
@@ -296,19 +325,35 @@ impl ScholarCore {
         }
         let members = kept;
         if members.is_empty() {
+            selection_notes.extend(notes);
             return Err(FsmError::upstream(
                 "scholar",
                 Some(429),
-                format!("no scholarly source available: {}", notes.join("; ")),
+                format!(
+                    "no scholarly source available: {}",
+                    selection_notes.join("; ")
+                ),
             ));
         }
 
-        let per_source = u32::try_from(limit.clamp(10, 25)).unwrap_or(25);
+        // A single source may need to fill the entire requested result set.
+        // Each source's own declared maximum still applies in params_for().
+        let per_source = limit.max(10) as u32;
         let deadlines = Deadlines {
             soft: self.timing.soft_deadline,
             hard: self.timing.hard_deadline,
         };
-        let fan = pool::fan_out(&members, query, per_source, &self.deps.cfg, cx, deadlines).await?;
+        let filters = WorkFilters::new(q, now);
+        let fan = pool::fan_out(
+            &members,
+            q,
+            per_source,
+            &self.deps.cfg,
+            cx,
+            deadlines,
+            &filters,
+        )
+        .await?;
         notes.extend(fan.notes);
         // A 429 from a search: bench for the day when it certainly came from
         // upstream; a local wait only keeps the provider out of this call.
@@ -327,10 +372,14 @@ impl ScholarCore {
         }
         let mut lists = fan.lists;
         if lists.is_empty() {
+            selection_notes.extend(notes);
             return Err(FsmError::upstream(
                 "scholar",
                 None,
-                format!("no scholarly source answered: {}", notes.join("; ")),
+                format!(
+                    "no scholarly source answered: {}",
+                    selection_notes.join("; ")
+                ),
             ));
         }
         // Pool order, not arrival order: merges are deterministic.
@@ -352,7 +401,7 @@ impl ScholarCore {
                 before - cands.len()
             ));
         }
-        let this_year = utc_year((self.clock)());
+        let this_year = utc_year(now);
 
         // Enrich the most RELEVANT works whatever the requested order: a
         // citations sort must not pass over a work only because its count is
@@ -365,25 +414,41 @@ impl ScholarCore {
             .take(n)
             .collect();
         let mut used: BTreeSet<String> = BTreeSet::new();
+        let lcx = LookupCx::new(cx, self.timing.enrich_deadline, max_age_s);
         let enriched_fully = self
-            .enrich(&mut cands, &picks, &skip, cx, &mut notes, &mut used)
+            .enrich(&mut cands, &picks, &skip, lcx, &mut notes, &mut used)
             .await;
+        if cx.cancel.is_cancelled() {
+            return Err(FsmError::Timeout(0));
+        }
 
+        let mut rescore = !used.is_empty();
+        if rescore {
+            // Enrichment may fill in a publication date or replace a URL.
+            cands.retain(|c| filters.allows(&c.work));
+        }
         for c in &mut cands {
+            let retracted = c.work.retracted;
             self.apply_retraction(&mut c.work).await;
+            rescore |= retracted != c.work.retracted;
         }
         if q.oa_only {
             let before = cands.len();
             cands.retain(|c| is_open(&c.work));
             if cands.len() < before {
+                rescore = true;
                 notes.push(format!(
                     "{} result(s) without a known open-access copy were dropped (oaOnly)",
                     before - cands.len()
                 ));
             }
         }
-        rank::score_all(query, &mut cands, rrf_max, this_year);
-        rank::sort(&mut cands, sort);
+        if rescore {
+            rank::score_all(query, &mut cands, rrf_max, this_year);
+        }
+        if rescore || sort != SortMode::Relevance {
+            rank::sort(&mut cands, sort);
+        }
         cands.truncate(limit);
 
         let mut meta = SearchMeta::new(query);
@@ -400,7 +465,7 @@ impl ScholarCore {
         }
         meta.notes = notes;
         meta.elapsed_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
-        let result = WorkResult::new(cands.into_iter().map(|c| c.work).collect(), meta);
+        let mut result = WorkResult::new(cands.into_iter().map(|c| c.work).collect(), meta);
         // Only a complete answer is cached: every pool member answered, none
         // was benched away, and every launched enrichment lookup finished.
         if fan.complete
@@ -409,12 +474,17 @@ impl ScholarCore {
             && enriched_fully
             && let Ok(body) = serde_json::to_vec(&result)
         {
-            let _ = self
-                .deps
-                .store
-                .api_cache_put(&cache_key, "scholar", &body, None, None, SEARCH_CACHE_TTL_S)
-                .await;
+            let ttl = fsm_search::cache::freshness_ttl(q.freshness)
+                .unwrap_or(SEARCH_CACHE_TTL_S)
+                .min(SEARCH_CACHE_TTL_S);
+            let put =
+                self.deps
+                    .store
+                    .api_cache_put(writer.key(), "scholar", &body, None, None, ttl);
+            let _ = writer.write(put).await;
         }
+        // Missing, disabled or ambiguous names describe this request only.
+        result.meta.notes.splice(..0, selection_notes);
         Ok(result)
     }
 
@@ -424,8 +494,14 @@ impl ScholarCore {
         key: &str,
         query: &str,
         started: tokio::time::Instant,
+        max_age_s: Option<u64>,
     ) -> Option<WorkResult> {
-        let (body, _, _) = self.deps.store.api_cache_get(key).await.ok()??;
+        let (body, _, _) = self
+            .deps
+            .store
+            .api_cache_get_with_age(key, max_age_s)
+            .await
+            .ok()??;
         let mut hit: WorkResult = serde_json::from_slice(&body).ok()?;
         for w in &mut hit.works {
             self.apply_retraction(w).await;
@@ -440,10 +516,10 @@ impl ScholarCore {
 
     /// Flag a work the local Retraction Watch table lists as retracted.
     async fn apply_retraction(&self, w: &mut ScholarlyWork) {
-        let Some(doi) = w.ids.doi.clone() else {
+        let Some(doi) = w.ids.doi.as_deref() else {
             return;
         };
-        if let Ok(Some(n)) = self.deps.store.retraction_lookup(&doi).await
+        if let Ok(Some(n)) = self.deps.store.retraction_lookup(doi).await
             && is_retraction_nature(&n.nature)
         {
             w.retracted = true;
@@ -463,7 +539,7 @@ impl ScholarCore {
 
     /// Resolve an identifier or a title to one merged work, with the
     /// diagnostics a caller needs to explain a miss. `Err` only for an empty
-    /// input or a cancelled call; lookup failures are in `notes`.
+    /// input, cancellation or deadline expiry; lookup failures are in `notes`.
     pub async fn resolve(&self, id_or_title: &str, cx: &CallCx) -> Result<Resolution, FsmError> {
         let raw = id_or_title.trim();
         if raw.is_empty() {
@@ -471,31 +547,45 @@ impl ScholarCore {
                 "id is empty; pass a DOI, an arXiv id, a PMID/PMCID, an OpenAlex/S2 id or a title",
             ));
         }
-        self.resolve_inner(classify(raw), cx).await
+        cx.wait_for(self.resolve_inner(classify(raw), cx, None))
+            .await?
     }
 
-    async fn resolve_inner(&self, pid: Pid, cx: &CallCx) -> Result<Resolution, FsmError> {
-        if let Some(key) = pid.canonical_key()
-            && let Ok(Some(mut w)) = self.deps.store.scholar_get(&key).await
-        {
-            // The Retraction Watch table may have synced since this was cached.
-            self.apply_retraction(&mut w).await;
-            let mut r = Resolution::new(pid);
-            r.work = Some(w);
-            r.cached = true;
-            return Ok(r);
-        }
-        let mut r = self.resolve_pid(&pid, cx).await;
+    async fn resolve_inner(
+        &self,
+        pid: Pid,
+        cx: &CallCx,
+        max_age_s: Option<u64>,
+    ) -> Result<Resolution, FsmError> {
+        let writer = if let Some(key) = pid.canonical_key() {
+            let writer = self.work_writes.claim_pending();
+            if let Ok(Some(mut w)) = self.deps.store.scholar_get_with_age(&key, max_age_s).await {
+                // A refresh can retain lookup aliases omitted from its payload.
+                pid.fill_missing(&mut w.ids);
+                parse::fill_url(&mut w);
+                // The Retraction Watch table may have synced since this was cached.
+                self.apply_retraction(&mut w).await;
+                let mut r = Resolution::new(pid);
+                r.work = Some(w);
+                r.cached = true;
+                return Ok(r);
+            }
+            Some(writer)
+        } else {
+            None
+        };
+        let mut r = self.resolve_pid(&pid, cx, max_age_s).await;
         if cx.cancel.is_cancelled() {
             return Err(FsmError::Timeout(0));
         }
         if let Some(w) = r.work.as_mut() {
             self.apply_retraction(w).await;
-            if !pid.is_title()
+            if let Some(writer) = writer
                 && !r.partial
                 && let Some(key) = canonical_key(&w.ids)
             {
-                let _ = self.deps.store.scholar_put(&key, w, WORK_CACHE_TTL_S).await;
+                let put = self.deps.store.scholar_put(&key, w, WORK_CACHE_TTL_S);
+                let _ = writer.write(&key, put).await;
             }
         }
         Ok(r)
@@ -534,14 +624,14 @@ impl ScholarCore {
     /// and field-merge works. Output order follows the first member of each
     /// cluster.
     pub fn merge_works(works: Vec<ScholarlyWork>) -> Vec<ScholarlyWork> {
-        let prepared: Vec<ScholarlyWork> =
+        let mut prepared: Vec<ScholarlyWork> =
             works.into_iter().map(|w| merge::prepare(w, None)).collect();
         dedup::clusters(&prepared)
             .into_iter()
             .map(|g| {
                 let members: Vec<Member> = g
                     .iter()
-                    .map(|&i| Member::primary(prepared[i].clone()))
+                    .map(|&i| Member::primary(std::mem::take(&mut prepared[i])))
                     .collect();
                 merge_members(&members)
             })
@@ -563,14 +653,15 @@ fn is_retraction_nature(nature: &str) -> bool {
 /// and the selected source pool, which reflects the configured keys).
 fn search_cache_key(
     q: &ScholarQuery,
-    query: &str,
     sort: SortMode,
     limit: usize,
     members: &[pool::PoolMember],
+    now: i64,
 ) -> String {
-    let mut ids: Vec<&str> = members.iter().map(pool::PoolMember::id).collect();
-    ids.sort_unstable();
-    let norm: Vec<String> = query.split_whitespace().map(str::to_lowercase).collect();
+    // Pool order breaks merge ties. Automatic sub-scope specialists can
+    // carry a different RRF weight than the same sources chosen explicitly.
+    let pool: Vec<_> = members.iter().map(|m| (m.id(), m.weight)).collect();
+    let norm: Vec<String> = q.query.split_whitespace().map(str::to_lowercase).collect();
     let subscope = q
         .subscope
         .as_deref()
@@ -583,8 +674,13 @@ fn search_cache_key(
         "yearFrom": q.year_from,
         "yearTo": q.year_to,
         "oaOnly": q.oa_only,
+        "freshness": q.freshness,
+        "asOfDay": q.freshness.map(|_| now.div_euclid(lookup::DAY as i64)),
+        "rankingYear": utc_year(now),
+        "domains": q.domains.as_deref().unwrap_or_default(),
+        "lang": q.lang,
         "limit": limit,
-        "pool": ids,
+        "pool": pool,
     });
     let digest = fsm_core::fixture::sha256_hex(shape.to_string().as_bytes());
     format!("scholar:search:v1:{}", &digest[..32])
@@ -592,7 +688,7 @@ fn search_cache_key(
 
 fn is_known_closed(w: &ScholarlyWork) -> bool {
     w.oa.as_ref()
-        .is_some_and(|o| o.status.eq_ignore_ascii_case("closed"))
+        .is_some_and(|o| o.status.trim().eq_ignore_ascii_case("closed"))
 }
 
 /// Dedup the source lists into ranked candidates (RRF ranks per list).
@@ -609,17 +705,13 @@ fn candidates(lists: Vec<SourceList>) -> Vec<Ranked> {
     dedup::clusters(&flat)
         .into_iter()
         .map(|g| {
-            let mut best: HashMap<usize, usize> = HashMap::new();
-            for &i in &g {
-                let (li, rank) = origin[i];
-                let e = best.entry(li).or_insert(rank);
-                *e = (*e).min(rank);
-            }
-            let mut ranks: Vec<(usize, usize)> = best.into_iter().collect();
-            ranks.sort_unstable();
+            // Clusters contain ascending indices, hence consecutive entries
+            // from one list are already ordered by increasing rank.
+            let mut ranks: Vec<_> = g.iter().map(|&i| origin[i]).collect();
+            ranks.dedup_by_key(|r| r.0);
             let members: Vec<Member> = g
                 .iter()
-                .map(|&i| Member::primary(flat[i].clone()))
+                .map(|&i| Member::primary(std::mem::take(&mut flat[i])))
                 .collect();
             Ranked {
                 work: merge_members(&members),
@@ -640,8 +732,24 @@ fn passes_years(w: &ScholarlyWork, q: &ScholarQuery) -> bool {
 }
 
 fn is_open(w: &ScholarlyWork) -> bool {
-    w.oa.as_ref()
-        .is_some_and(|o| !o.status.trim().is_empty() && !o.status.eq_ignore_ascii_case("closed"))
+    let Some(oa) = &w.oa else {
+        return false;
+    };
+    // Provider placeholders such as "unknown" are not evidence of open access.
+    let status = oa.status.trim();
+    [
+        "green",
+        "gold",
+        "hybrid",
+        "bronze",
+        "diamond",
+        "open",
+        "open access",
+        "open_access",
+        "oa",
+    ]
+    .iter()
+    .any(|known| status.eq_ignore_ascii_case(known))
 }
 
 fn passes_filters(w: &ScholarlyWork, q: &ScholarQuery) -> bool {

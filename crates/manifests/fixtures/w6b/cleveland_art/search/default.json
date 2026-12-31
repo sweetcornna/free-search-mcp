@@ -1,0 +1,29 @@
+{
+  "version": 1,
+  "source": "cleveland_art",
+  "op": "search",
+  "recordedAt": "2026-12-31T09:24:44Z",
+  "exchanges": [
+    {
+      "request": {
+        "method": "GET",
+        "url": "https://openaccess-api.clevelandart.org/api/artworks/?fields=id%2Ctitle%2Ccreation_date%2Cdepartment%2Ctechnique%2Cdescription%2Ccreators%2Curl%2Caccession_number&limit=2&q=porcelain",
+        "headersSubset": {
+          "accept": "application/json"
+        },
+        "bodySha256": null
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "content-type",
+            "application/json"
+          ]
+        ],
+        "bodyText": "{\"info\": {\"total\": 1769, \"parameters\": {\"skip\": 0, \"limit\": 2, \"q\": \"porcelain\", \"select\": \"accession_number,accession_number_sortable,cover_accession_number,department,collection,gallery,classification_type,department\", \"search\": \"porcelain\"}}, \"data\": [{\"id\": 117714, \"accession_number\": \"1938.331\", \"title\": \"Punch Bowl\", \"creation_date\": \"c. 1770\", \"technique\": \"soft-paste porcelain\", \"department\": \"Decorative Art and Design\", \"description\": \"Encircling the exterior of this bowl are four segments containing fanciful birds with wide eyes, long necks, and colorful feathers. Both the birds and their frames were inspired by Chinese motifs that had been adapted and popularized by the French. During the 1700s, punch drinking was well suited for large social gatherings and served as a popular alternative to tea drinking. In fact, the exotic birds and scrolling cartouches featured on this porcelain punch bowl also adorned many of Worcester\\u2019s tea services.\", \"url\": \"https://clevelandart.org/art/1938.331\", \"creators\": [{\"id\": 14375, \"description\": \"Worcester Porcelain Factory (British, established 1751)\", \"extent\": null, \"qualifier\": null, \"role\": \"maker\", \"use_in_caption\": true, \"include_extent\": false, \"weight\": 1, \"biography\": \"The longest-lived and considered one of the best English porcelain factories, the Worcester factory was founded in 1751. The first era of the factory's history is known as the \\\"Dr. Wall Period\\\" (1751-1776) after John Wall, who was one of the founders and shareholders.\", \"name_in_original_language\": null, \"name\": \"Worcester Porcelain Factory\", \"origin\": \"(British, established 1751)\", \"gender\": \"unknown\", \"last_updated_in_athena\": \"2020-06-29T16:16:42.403\"}], \"has_conservation_images\": false}, {\"id\": 125723, \"accession_number\": \"1947.62\", \"title\": \"Figure of Budai or Hotei with Jar\", \"creation_date\": \"c. 1735\\u201340\", \"technique\": \"Tin-glazed soft-paste porcelain with enamel decoration\", \"department\": \"Decorative Art and Design\", \"description\": \"The production of decorative figures like this one, referred to as <em>magots </em>or <em>pagodes </em>in European texts, was the result of an 18th-century European interest in Chinese and Japanese culture and porcelain. Budai, pronounced Hotei in Japanese, was a semilegendary Chinese monk known in Japan through the transmission of Chan Bhuddism. This figure\\u2019s decoration with multicolor overglaze enamels on a milky-white is typical of Japanese Kakiemon style.\", \"url\": \"https://clevelandart.org/art/1947.62\", \"creators\": [{\"id\": 11813, \"description\": \"Chantilly Porcelain Factory (French)\", \"extent\": null, \"qualifier\": null, \"role\": \"manufacturer\", \"use_in_caption\": true, \"include_extent\": false, \"weight\": 1, \"biography\": \"Founded in c. 1730 under the patronage of Louis-Henri de Bourbon, Prince de Cond\\u00e9, an impassioned collector of Japanese Arita porcelain, and managed by Ciquaire Cirou until his death in 1751. Only soft-paste porcelain was made.\", \"name_in_original_language\": null, \"name\": \"Chantilly Porcelain Factory\", \"origin\": \"(French)\", \"gender\": \"unknown\", \"last_updated_in_athena\": \"2018-09-12T13:01:03.653\"}], \"has_conservation_images\": false}]}",
+        "bodyB64": null
+      }
+    }
+  ]
+}

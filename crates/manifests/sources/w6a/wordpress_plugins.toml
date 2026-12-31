@@ -1,0 +1,50 @@
+id = "wordpress_plugins"
+name = "WordPress Plugin Directory"
+summary = "Plugins from WordPress.org, including versions, WordPress and PHP compatibility, active installs and ratings."
+aliases = ["wordpress.org plugins", "wp plugins", "WordPress 插件"]
+home_url = "https://wordpress.org/plugins/"
+tier = 1
+scopes = ["code"]
+caps = ["search"]
+transport = "plain"
+pool_role = "scope_only"
+limits = { rps = 2.0, burst = 4, concurrency = 2, timeout_ms = 6000, cache_ttl_s = 21600, host_bucket = "api.wordpress.org" }
+
+[op.search]
+summary = "Search the official WordPress plugin directory by keyword."
+method = "GET"
+url = "https://api.wordpress.org/plugins/info/1.2/"
+headers = { Accept = "application/json" }
+response = "json"
+returns = "records"
+const_query = { action = "query_plugins", "request[fields][description]" = "0" }
+probe = { params = { query = "cache", limit = 3 }, min_results = 2, fixture = "fixtures/w6a/wordpress_plugins/search/default.json" }
+examples = ['source.call("wordpress_plugins.search", { query: "cache", limit: 3 })']
+
+[op.search.params]
+query = { type = "string", required = true, to = "request[search]", doc = "Plugin name or functionality" }
+limit = { type = "int", default = 10, min = 1, max = 50, to = "request[per_page]", doc = "Maximum results to return" }
+page = { type = "int", min = 1, to = "request[page]", doc = "One-based results page" }
+
+[op.search.map]
+error = ".error"
+items = '''.plugins[] | select(.slug and .name) | {
+  slug, version,
+  name: (.name | strip_tags),
+  author: (.author | strip_tags),
+  description: (.short_description // "" | strip_tags),
+  requiresWordPress: .requires,
+  testedUpTo: .tested,
+  requiresPhp: .requires_php,
+  activeInstalls: .active_installs,
+  ratingPercent: .rating,
+  updated: (.last_updated | parse_date),
+  url: ("https://wordpress.org/plugins/" + .slug + "/")
+}'''
+hit = '''{
+  title: (.name + " " + (.version // "")),
+  url,
+  snippet: .description[0:280],
+  date: .updated,
+  dateSource: "api"
+}'''

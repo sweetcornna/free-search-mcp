@@ -11,8 +11,8 @@ https://github.com/user-attachments/assets/354b522a-ef6b-4547-bb07-c80c6268a5e8
 
 `free-search-mcp` 1.1 is a single-binary, local-first Rust Model Context
 Protocol server that needs **no API key** and **no signup**. It exposes exactly
-**3 tools** (`search`, `exec`, and `ask`, ≤ 6,800 B `tools/list`, ≤ 15 ms cold
-start) over **500+ web, academic, and specialist sources**, a first-class
+**3 tools** (`search`, `exec`, and `ask`, ≤ 6,800 B `tools/list`) over
+**600+ web, academic, and specialist sources**, a first-class
 scholarly research subsystem, local document parsing, an FTS5 cache, and
 optional agent-search capabilities (answer agent, agent lane, and `codex` /
 opt-in `antigravity` engines).
@@ -79,17 +79,19 @@ hermes plugins install sweetcornna/free-search-mcp/plugins/free-search --enable
 Claude Desktop (binary `.mcpb`), standalone binaries, `uvx`, MCP Registry, and
 the ~25 MB distroless Docker image are under [Install](#install).
 
-## Three tools, 500+ sources
+## Three tools, 600+ sources
 
-Instead of burning ~8,700 tokens on a dozen single-purpose tool schemas, 1.0
-always exposes **3 tools** (`tools/list` ≤ 6,800 B, `instructions` ≤ 450 B)
-with zero prompts or resource templates:
+The built-in catalog lists **608 sources**, 18 protocol adapters and 35 Host APIs.
+Use `catalog.search("weather", {keylessOnly: true})` inside `exec` to find
+operations that work without a key or sign-in. Use `catalog.describe(id)`
+to check parameters and access requirements. The three tool schemas fit in
+6,800 B and the server instructions fit in 450 B.
 
 | Tool | Purpose |
 |---|---|
 | `ask(question, freshness?, lang?, domains?, mode?, max_tokens?)` | Quick one-call lookup with no code (`mode`: `"auto"` \| `"fast"` \| `"agent"`). `"fast"` needs no LLM: checks direct-answer sources first, else searches and reads top pages in parallel (~8 s deadline) and returns dated passages with sources. `"agent"` uses the configured answer agent (`api` / `claude-code` / `codex`) to write a short sourced answer. `"auto"` uses `"agent"` when configured, else `"fast"`. Also available via `web.ask(...)` in `exec`, CLI `free-search-mcp ask "<question>"`, and HTTP `POST/GET /v1/ask`. |
-| `search(query, scope?, sources?, freshness?, domains?, lang?, limit?, max_age_hours?)` | Multi-engine search over live verticals (`web`, `academic`, `news`, `code`, `docs`, `dataset`, `finance`, `security`, `gov`, `media`, `commerce`, `forum`, `reference`, plus dotted sub-scopes and synonyms like `papers`, `github`, `law`, `patents`), optional signed-in agent lane (`codex` / opt-in `antigravity`) and optional answer above results (`SEARCH_MCP_AGENT_IN_SEARCH`), zero-network `scope="catalog"` over 500+ sources & Host APIs, and zero-network local FTS5 `scope="cache"`. |
-| `exec(code, max_tokens?, timeout_s?)` | Sandboxed ES2020 JavaScript (QuickJS-NG, zero ambient fs/env/sockets) with typed async Host APIs: `web.*`, `scholar.*`, `doc.*`, `source.*`, `cache.*`, `catalog.*`, and `util.*`. Batch parallel fetches with `Promise.all`, read PDF/DOCX/XLSX/PPTX/EPUB/archives, walk citation graphs, check retractions, fetch lawful OA full text, and call any of 500+ cataloged sources or 18 generic protocols. |
+| `search(query, scope?, sources?, freshness?, domains?, lang?, limit?, max_age_hours?)` | Multi-engine search over live verticals (`web`, `academic`, `news`, `code`, `docs`, `dataset`, `finance`, `security`, `gov`, `media`, `commerce`, `forum`, `reference`, plus dotted sub-scopes and synonyms like `papers`, `github`, `law`, `patents`), optional signed-in agent lane (`codex` / opt-in `antigravity`) and optional answer above results (`SEARCH_MCP_AGENT_IN_SEARCH`), zero-network `scope="catalog"` over 600+ sources & Host APIs, and zero-network local FTS5 `scope="cache"`. |
+| `exec(code, max_tokens?, timeout_s?)` | Sandboxed ES2020 JavaScript (QuickJS-NG, zero ambient fs/env/sockets) with typed async Host APIs: `web.*`, `scholar.*`, `doc.*`, `source.*`, `cache.*`, `catalog.*`, and `util.*`. Batch parallel fetches with `Promise.all`, read PDF/DOCX/XLSX/PPTX/EPUB/archives, walk citation graphs, check retractions, fetch lawful OA full text, and call any of 600+ cataloged sources or 18 generic protocols. |
 
 ### Host SDK inside `exec`
 
@@ -98,7 +100,7 @@ with zero prompts or resource templates:
 | `web` | `ask`, `search`, `fetch`, `fetchBatch`, `request` (`.body` / `.json`), `structured`, `research`, `compare`, `download` |
 | `scholar` | `search`, `work`, `graph`, `fulltext`, `integrity`, `cite` — plus discoverable `author`, `org`, `venue`, `grants` |
 | `doc` | `read`, `outline` (isolated PDF worker + Office/EPUB/CSV/tar/zip; local reads opt-in via `SEARCH_MCP_DOCUMENT_ROOT`) |
-| `source` | `call(opId, params?)` over 500+ cataloged sources; `protocol(kind, baseUrl, op, params?)` over 18 protocols |
+| `source` | `call(opId, params?)` over 600+ cataloged sources; `protocol(kind, baseUrl, op, params?)` over 18 protocols |
 | `cache` | `search`, `getPage`, `put`, `get` (including `cache.get("exec:<id>")` overflow handles) |
 | `catalog` | `search`, `describe` (zero-network BM25 + fuzzy search over sources, protocols, and Host APIs) |
 | `util` | `sleep`, `htmlToMd`, `estimateTokens`, `dedupe`, `grep`, `pick` |

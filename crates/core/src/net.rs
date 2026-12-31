@@ -188,6 +188,9 @@ pub struct NetCx {
     pub timeout: Duration,
     pub host_bucket: Option<String>,
     pub rps: Option<f64>,
+    /// Internal hop of a search whose primary request pays the per-call quota.
+    /// The bucket's Retry-After penalty still applies to every hop.
+    pub auxiliary: bool,
 }
 
 impl NetCx {
@@ -197,6 +200,7 @@ impl NetCx {
             timeout,
             host_bucket: None,
             rps: None,
+            auxiliary: false,
         }
     }
 }

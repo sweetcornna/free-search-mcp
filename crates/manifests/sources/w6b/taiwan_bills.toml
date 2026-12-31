@@ -1,0 +1,49 @@
+id = "taiwan_bills"
+name = "Taiwan Legislative Yuan Bills (立法院議案)"
+summary = "Traditional Chinese bill search via the community LY GovAPI, linking to official Legislative Yuan proceedings and proposal documents."
+aliases = ["ly.govapi.tw", "立法院議案", "台湾立法院议案", "立法院議案查詢"]
+home_url = "https://v2.ly.govapi.tw/"
+tier = 2
+scopes = ["gov.law"]
+caps = ["search"]
+transport = "plain"
+pool_role = "scope_only"
+limits = { rps = 1.0, burst = 2, concurrency = 2, timeout_ms = 8000, cache_ttl_s = 3600 }
+
+[op.search]
+summary = "Find bills by exact phrase across titles, proposals, sponsors and explanations."
+method = "GET"
+url = "https://v2.ly.govapi.tw/bills"
+headers = { Accept = "application/json" }
+response = "json"
+returns = "records"
+examples = ['source.call("taiwan_bills.search", { query: "氣候變遷", limit: 2 })']
+probe = { params = { query = "氣候變遷", limit = 2 }, min_results = 1, fixture = "fixtures/w6b/taiwan_bills/search/default.json" }
+
+[op.search.params]
+# Unquoted searches match individual Chinese characters independently.
+query = { type = "string", required = true, to = "q", template = '"{query}"', doc = "Traditional Chinese phrase, e.g. 氣候變遷" }
+limit = { type = "int", default = 10, min = 1, max = 50, doc = "Maximum bills per page" }
+page = { type = "int", min = 1, doc = "One-based page number" }
+
+[op.search.map]
+error = 'if .error then .message else null end'
+total = ".total"
+items = '''(.bills // [])[] | select(.url and (.["議案名稱"] | first_str)) | {
+  id: .["議案編號"],
+  title: (.["議案名稱"] | collapse_ws),
+  sponsor: .["提案單位/提案委員"],
+  status: .["議案狀態"],
+  session: .["會議代碼:str"],
+  updated: (.["最新進度日期"] | parse_date),
+  excerpt: ([.["案由:highlight"], .["說明:highlight"]] | first_str | strip_tags),
+  pdfUrl: ([(.["相關附件"] // [])[] | select(.["名稱"] == "關係文書PDF") | .["網址"]] | first_str),
+  url: .url
+}'''
+hit = '''{
+  title: .title,
+  url: .url,
+  snippet: ([.sponsor, .status, .session, (.excerpt // "")[:200]] | map(first_str // empty) | join(" · ")),
+  date: .updated,
+  dateSource: "api"
+}'''

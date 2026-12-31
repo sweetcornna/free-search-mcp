@@ -1,0 +1,33 @@
+{
+  "version": 1,
+  "source": "huggingface_forums",
+  "op": "search",
+  "recordedAt": "2026-12-31T09:21:44Z",
+  "exchanges": [
+    {
+      "request": {
+        "method": "GET",
+        "url": "https://discuss.huggingface.co/search.json?q=transformers+tokenizer",
+        "headersSubset": {
+          "accept": "application/json"
+        },
+        "bodySha256": null
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "content-type",
+            "application/json; charset=utf-8"
+          ],
+          [
+            "cache-control",
+            "no-cache, no-store"
+          ]
+        ],
+        "bodyText": "{\"posts\":[{\"id\":25559,\"created_at\":\"2021-11-16T15:32:43.456Z\",\"like_count\":0,\"blurb\":\"Use this topic to ask your questions to Lucile Saulnier during her talk: Get your own tokenizer with :hugs: Transformers &amp; :hugs: Tokenizers You can watch it on https://www.youtube.com/watch YouTube or on https://www.twitch.tv/HuggingFace Twitch at 9:25am PST\",\"post_number\":1,\"topic_id\":11882},{\"id\":9419,\"created_at\":\"2021-02-25T17:50:51.848Z\",\"like_count\":1,\"blurb\":\"...behavior. This is making me wonder if I’m doing something wrong here. Is there a way to load a saved Tokenizers json file directly into some kind of transformers tokenizer?\",\"post_number\":1,\"topic_id\":4012}],\"topics\":[{\"id\":11882,\"title\":\"[Nov 16th Event] Lucile Saulnier: Get your own tokenizer with 🤗 Transformers & Tokenizers\",\"slug\":\"nov-16th-event-lucile-saulnier-get-your-own-tokenizer-with-transformers-tokenizers\",\"posts_count\":2,\"created_at\":\"2021-11-16T15:32:43.387Z\",\"last_posted_at\":\"2021-11-16T17:51:11.839Z\"},{\"id\":4012,\"title\":\"What's the best way to load a saved Tokenizer json into a transformers PreTrainedTokenizerFast (or other transformers tokenizer)?\",\"slug\":\"whats-the-best-way-to-load-a-saved-tokenizer-json-into-a-transformers-pretrainedtokenizerfast-or-other-transformers-tokenizer\",\"posts_count\":4,\"created_at\":\"2021-02-25T17:50:51.773Z\",\"last_posted_at\":\"2021-02-25T23:50:34.479Z\"}],\"grouped_search_result\":{\"more_full_page_results\":true,\"term\":\"transformers tokenizer\"}}",
+        "bodyB64": null
+      }
+    }
+  ]
+}

@@ -1,0 +1,33 @@
+{
+  "version": 1,
+  "source": "jupyter_discourse",
+  "op": "search",
+  "recordedAt": "2026-12-31T09:21:51Z",
+  "exchanges": [
+    {
+      "request": {
+        "method": "GET",
+        "url": "https://discourse.jupyter.org/search.json?q=jupyterlab+extension",
+        "headersSubset": {
+          "accept": "application/json"
+        },
+        "bodySha256": null
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "content-type",
+            "application/json; charset=utf-8"
+          ],
+          [
+            "cache-control",
+            "no-cache, no-store"
+          ]
+        ],
+        "bodyText": "{\"posts\":[{\"id\":31543,\"created_at\":\"2022-04-27T08:55:17.088Z\",\"like_count\":0,\"blurb\":\"Hi, I am new to the jupyterlab extension development, I am trying to open/close the left sidebar (the file browser) pragmatically. Could you please give me some hint on how to implement that...\",\"post_number\":1,\"topic_id\":14034},{\"id\":2554,\"created_at\":\"2019-04-29T09:16:30.962Z\",\"like_count\":0,\"blurb\":\"Dear all, currently I try to find my way into Jupyterlab extension development. What I cannot figure out is how to include static html or image content with an extension. Let’s say, I want to modify the tutorial http...\",\"post_number\":1,\"topic_id\":906}],\"topics\":[{\"id\":14034,\"title\":\"How to close the left sidebar in a jupyterlab extension\",\"slug\":\"how-to-close-the-left-sidebar-in-a-jupyterlab-extension\",\"posts_count\":3,\"created_at\":\"2022-04-27T08:55:17.026Z\",\"last_posted_at\":\"2022-04-29T16:17:05.683Z\"},{\"id\":906,\"title\":\"Static content for jupyterlab extension\",\"slug\":\"static-content-for-jupyterlab-extension\",\"posts_count\":8,\"created_at\":\"2019-04-29T09:16:30.896Z\",\"last_posted_at\":\"2022-05-31T09:35:16.610Z\"}],\"grouped_search_result\":{\"more_full_page_results\":true,\"term\":\"jupyterlab extension\"}}",
+        "bodyB64": null
+      }
+    }
+  ]
+}

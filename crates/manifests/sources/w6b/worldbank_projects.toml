@@ -1,0 +1,49 @@
+id = "worldbank_projects"
+name = "World Bank Projects & Operations"
+summary = "World Bank development projects, including proposed, active and closed operations, amounts, countries and objectives."
+aliases = ["world bank projects", "world bank operations", "世行项目", "世界银行项目", "世界银行贷款"]
+home_url = "https://projects.worldbank.org/"
+tier = 2
+scopes = ["finance", "dataset"]
+caps = ["search", "dataset"]
+transport = "plain"
+pool_role = "scope_only"
+limits = { rps = 1.0, burst = 2, concurrency = 2, timeout_ms = 8000, cache_ttl_s = 21600 }
+
+[op.search]
+summary = "Search the World Bank project portfolio by place, sector or project keyword."
+method = "GET"
+url = "https://search.worldbank.org/api/v3/projects"
+headers = { Accept = "application/json" }
+const_query = { format = "json", fl = "id,project_name,regionname,boardapprovaldate,countryname,status,totalamt" }
+response = "json"
+returns = "records"
+examples = ['source.call("worldbank_projects.search", { query: "Shanghai", limit: 2 })']
+probe = { params = { query = "Shanghai", limit = 2 }, min_results = 1, fixture = "fixtures/w6b/worldbank_projects/search/default.json" }
+
+[op.search.params]
+query = { type = "string", required = true, to = "qterm", doc = "Project name, country, city or sector" }
+limit = { type = "int", default = 10, min = 1, max = 50, to = "rows", doc = "Maximum projects" }
+offset = { type = "int", min = 0, to = "os", doc = "Zero-based result offset" }
+
+[op.search.map]
+total = ".total"
+items = '''(.projects // {})[] | select(.id and (.project_name | first_str)) | {
+  id: .id,
+  title: (.project_name | collapse_ws),
+  country: .countryname,
+  region: .regionname,
+  status: .status,
+  totalAmount: (.totalamt | to_num),
+  boardDate: (.boardapprovaldate | parse_date),
+  objective: (.project_abstract | strip_tags),
+  url: ("https://projects.worldbank.org/en/projects-operations/project-detail/" + .id)
+}'''
+# Pipeline projects can have a scheduled board date in the future.
+hit = '''{
+  title: .title,
+  url: .url,
+  snippet: ([.id, .country, .status, (.objective // "")[:250]] | map(first_str // empty) | join(" · ")),
+  date: (if .status == "Active" or .status == "Closed" then .boardDate else null end),
+  dateSource: "api"
+}'''

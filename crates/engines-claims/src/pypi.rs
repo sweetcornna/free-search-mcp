@@ -4,17 +4,16 @@
 //! Port of `src/search_mcp/engines/pypi.py`. Declares `"code"` in `scopes` (M16).
 
 use crate::facts::{
-    SNIPPET_CAP, candidate_names, clip, clip_query, ecosystem_hints, iso_day, version_question,
+    SNIPPET_CAP, candidate_names, clip, clip_query, ecosystem_hints, iso_day, version_package_names,
 };
 use crate::http::{
     CallBudget, build_source_decl, encode_path_keep_slash, first_truthy_value, get_json_opt,
-    hits_output, is_fatal_fanout_error, make_hit, parse_search_params,
+    hits_output, make_hit, package_search, parse_search_params,
 };
 use fsm_core::{
     Availability, Config, FsmError, Hit, PoolRole, ProbeSpec, Source, SourceDecl, SourceDeps,
     SourceLimits, SrcCx, SrcOutput,
 };
-use futures::future::join_all;
 use serde_json::{Value, json};
 
 const API_URL: &str = "https://pypi.org/pypi";
@@ -129,11 +128,11 @@ impl Source for PypiEngine {
 
     fn claims(&self, query: &str, _lang: Option<&str>) -> f32 {
         let q = clip_query(query);
+        if version_package_names(q).is_empty() {
+            return 0.0;
+        }
         let hints = ecosystem_hints(q);
-        if version_question(q)
-            && (hints.is_empty() || hints.contains("pypi"))
-            && !candidate_names(q, 3).is_empty()
-        {
+        if hints.is_empty() || hints.contains("pypi") {
             1.0
         } else {
             0.0
@@ -149,40 +148,24 @@ impl Source for PypiEngine {
         if query.trim().is_empty() {
             return Ok(hits_output(Vec::new()));
         }
-        let names = candidate_names(&query, 3);
-        if names.is_empty() {
-            return Ok(hits_output(Vec::new()));
+        // Preserve literal names such as "vs" unless that would crowd out
+        // a requested package from the three-name lookup budget.
+        let mut names = candidate_names(&query, 3);
+        let packages = version_package_names(&query);
+        if packages.iter().any(|name| !names.contains(name)) {
+            names = packages;
         }
         let budget = CallBudget::from_cx(cx, &self.decl);
-        let fetches = names.iter().map(|name| {
-            let url = format!("{API_URL}/{}/json", encode_path_keep_slash(name));
-            get_json_opt(&self.deps, &self.decl, cx, &budget, url, &[], None)
-        });
-        let payloads = join_all(fetches).await;
-
-        let mut results = Vec::new();
-        let mut first_err: Option<FsmError> = None;
-
-        for res in payloads {
-            match res {
-                Ok(Some(payload)) => {
-                    results.extend(self.map_results(&payload));
-                }
-                Ok(None) => {}
-                Err(e) if is_fatal_fanout_error(&e) => return Err(e),
-                Err(e) => {
-                    if first_err.is_none() {
-                        first_err = Some(e);
-                    }
-                }
-            }
-        }
-        if results.is_empty()
-            && let Some(e) = first_err
-        {
-            return Err(e);
-        }
-        results.truncate(limit);
-        Ok(hits_output(results))
+        package_search(
+            &self.decl.id,
+            names,
+            limit,
+            |name| {
+                let url = format!("{API_URL}/{}/json", encode_path_keep_slash(name));
+                get_json_opt(&self.deps, &self.decl, cx, &budget, url, &[], None)
+            },
+            |payload| self.map_results(payload),
+        )
+        .await
     }
 }

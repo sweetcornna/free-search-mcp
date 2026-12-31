@@ -1,0 +1,41 @@
+id = "python_releases"
+name = "Python Releases"
+summary = "Stable Python 3 releases from python.org, with publication dates, release notes and downloads."
+aliases = ["cpython releases", "python.org", "Python 版本"]
+home_url = "https://www.python.org/downloads/"
+tier = 1
+scopes = ["code"]
+caps = ["search", "lookup"]
+transport = "plain"
+pool_role = "direct_claimant"
+limits = { rps = 2.0, burst = 4, concurrency = 2, timeout_ms = 6000, cache_ttl_s = 3600, host_bucket = "www.python.org" }
+
+[op.search]
+summary = "Get the latest stable CPython release or look up Python 3 by version."
+method = "GET"
+url = "https://www.python.org/api/v2/downloads/release/"
+headers = { Accept = "application/json" }
+query_jaq = '''[["is_published", "true"], ["pre_release", "false"], ["version", "3"]]'''
+response = "json"
+returns = "records"
+probe = { params = { query = "Python latest version" }, min_results = 1, fixture = "fixtures/w6a/python_releases/search/default.json" }
+examples = ['source.call("python_releases.search", { query: "3.13", limit: 3 })']
+
+[op.search.params]
+query = { type = "string", in = "none", doc = "Python 3 version such as 3.12, 3.13.1, or latest" }
+limit = { type = "int", in = "none", default = 1, min = 1, max = 50, doc = "Maximum stable releases, highest version first" }
+
+[op.search.map]
+items = '''([($p.query // "") | capture("(?<version>[0-9]+(?:[.][0-9]+)*)").version][0] // "") as $wanted
+| [.[] | select(.is_published and (.pre_release | not) and (.name | test("^Python 3[.][0-9]+[.][0-9]+$")))
+  | .version = (.name | ltrimstr("Python "))
+  | select($wanted == "" or .version == $wanted or (.version | startswith($wanted + ".")))]
+| sort_by(.version | split(".") | map(to_int)) | reverse | .[:$p.limit][] | {
+  version, published: (.release_date | parse_date), notes: .release_notes_url,
+  url: ("https://www.python.org/downloads/release/" + .slug + "/")
+}'''
+hit = '''{
+  title: ("Python " + .version), url,
+  snippet: ("Python " + .version + ", released " + .published),
+  date: .published, dateSource: "api"
+}'''

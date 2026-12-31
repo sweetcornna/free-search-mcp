@@ -1,0 +1,33 @@
+{
+  "version": 1,
+  "source": "western_australia_data",
+  "op": "search",
+  "recordedAt": "2026-12-31T09:22:26Z",
+  "exchanges": [
+    {
+      "request": {
+        "method": "GET",
+        "url": "https://catalogue.data.wa.gov.au/api/3/action/package_search?q=water&rows=2",
+        "headersSubset": {
+          "accept": "application/json"
+        },
+        "bodySha256": null
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "content-type",
+            "application/json;charset=utf-8"
+          ],
+          [
+            "cache-control",
+            "public, max-age=0, must-revalidate"
+          ]
+        ],
+        "bodyText": "{\"success\":true,\"result\":{\"count\":1644,\"results\":[{\"id\":\"3400882d-7d04-4197-8378-57f9a1776d8a\",\"name\":\"water-meter-wcorp-006\",\"title\":\"Water Meter (WCORP-006)\",\"notes\":\"Service point locations\",\"metadata_created\":\"2015-10-26T08:29:15.943177\",\"metadata_modified\":\"2026-12-30T22:06:16.987654\",\"license_id\":\"custom_other\",\"license_title\":\"Custom (Other)\",\"organization\":{\"name\":\"water-corporation\",\"title\":\"Water Corporation\"},\"resources\":[{\"id\":\"0bfdf5c7-0ab4-4fbe-bff6-e222d5ec06d4\",\"name\":\"Geopackage\",\"format\":\"GeoPackage\",\"url\":\"https://data-downloads.slip.wa.gov.au/WCORP-006/Geopackage\"}]},{\"id\":\"e8da2807-e49f-4807-8094-0d9dc6d15238\",\"name\":\"water-valve\",\"title\":\"Water Valve (WCORP-299)\",\"notes\":\"The Water Corporation layer is a spatial representation of a flow adjustment point at a section of pipe\\r\\n\",\"metadata_created\":\"2024-09-20T02:57:20.410818\",\"metadata_modified\":\"2026-12-21T23:27:36.078436\",\"license_id\":\"custom_other\",\"license_title\":\"Custom (Other)\",\"organization\":{\"name\":\"water-corporation\",\"title\":\"Water Corporation\"},\"resources\":[{\"id\":\"e901a52d-9fc1-47e8-b781-5c4bd9335cd2\",\"name\":\"Shapefile\",\"format\":\"SHP\",\"url\":\"https://data-downloads.slip.wa.gov.au/WCORP-299/Shapefile\"}]}]}}",
+        "bodyB64": null
+      }
+    }
+  ]
+}

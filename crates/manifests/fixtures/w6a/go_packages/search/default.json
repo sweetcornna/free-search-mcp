@@ -1,0 +1,33 @@
+{
+  "version": 1,
+  "source": "go_packages",
+  "op": "search",
+  "recordedAt": "2026-12-31T09:23:43Z",
+  "exchanges": [
+    {
+      "request": {
+        "method": "GET",
+        "url": "https://pkg.go.dev/v1/search?limit=3&q=echo",
+        "headersSubset": {
+          "accept": "application/json"
+        },
+        "bodySha256": null
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "cache-control",
+            "public, max-age=3600"
+          ],
+          [
+            "content-type",
+            "application/json"
+          ]
+        ],
+        "bodyText": "{\"items\":[{\"packagePath\":\"github.com/labstack/echo/v4\",\"modulePath\":\"github.com/labstack/echo/v4\",\"version\":\"v4.16.6\",\"synopsis\":\"Package echo implements high performance, minimalist Go web framework.\",\"importedByCounts\":{\"packages\":32160,\"modules\":14764}},{\"packagePath\":\"github.com/webx-top/echo\",\"modulePath\":\"github.com/webx-top/echo\",\"version\":\"v1.25.3\",\"synopsis\":\"\",\"importedByCounts\":{\"packages\":1145,\"modules\":68}},{\"packagePath\":\"github.com/labstack/echo\",\"modulePath\":\"github.com/labstack/echo\",\"version\":\"v3.3.10+incompatible\",\"synopsis\":\"Package echo implements high performance, minimalist Go web framework.\",\"importedByCounts\":{\"packages\":14566,\"modules\":6230}}],\"total\":1000,\"nextPageToken\":\"05c14dced23e2233e4e711577ff063f4\"}\n",
+        "bodyB64": null
+      }
+    }
+  ]
+}

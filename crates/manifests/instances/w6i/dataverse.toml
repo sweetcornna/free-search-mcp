@@ -1,0 +1,40 @@
+protocol = "dataverse"
+
+[[instance]]
+id = "dataverse_no"
+name = "DataverseNO"
+summary = "Norwegian research data repository covering Arctic climate, earth science, social surveys and replication datasets."
+aliases = ["挪威研究数据", "Norway Dataverse", "Norwegian research data", "dataverse.no"]
+home_url = "https://dataverse.no"
+base_url = "https://dataverse.no"
+scopes = ["dataset", "academic"]
+caps = ["search", "lookup", "dataset"]
+tier = 1
+pool_role = "explicit"
+probe = { op = "search", params = { query = "climate", limit = 2 }, min_results = 1 }
+
+[[instance]]
+id = "dataverse_iit"
+name = "IIT Dataverse (Istituto Italiano di Tecnologia)"
+summary = "Italian Institute of Technology research datasets and replication materials for robotics, computer vision and sensing."
+aliases = ["意大利理工研究院数据", "Italian Institute of Technology data", "IIT robotics data", "dataverse.iit.it"]
+home_url = "https://dataverse.iit.it"
+base_url = "https://dataverse.iit.it"
+scopes = ["dataset", "academic"]
+caps = ["search", "lookup", "dataset"]
+tier = 1
+pool_role = "explicit"
+probe = { op = "search", params = { query = "robot", limit = 2 }, min_results = 1 }
+
+[[instance]]
+id = "dans_ssh"
+name = "DANS Data Station Social Sciences and Humanities"
+summary = "Dutch archive for social science and humanities research data, including historical surveys, panel studies and interviews."
+aliases = ["荷兰社会科学数据", "DANS SSH", "DANS social sciences", "DANS humanities", "ssh.datastations.nl"]
+home_url = "https://ssh.datastations.nl"
+base_url = "https://ssh.datastations.nl"
+scopes = ["dataset", "academic.humanities"]
+caps = ["search", "lookup", "dataset"]
+tier = 1
+pool_role = "explicit"
+probe = { op = "search", params = { query = "survey", limit = 2 }, min_results = 1 }

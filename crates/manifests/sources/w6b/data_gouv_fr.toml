@@ -1,0 +1,47 @@
+id = "data_gouv_fr"
+name = "data.gouv.fr — French Open Data"
+summary = "France's national open data catalogue, with publishers, licences, update frequency and dataset pages."
+aliases = ["data.gouv.fr", "données publiques françaises", "french government data", "法国开放数据"]
+home_url = "https://www.data.gouv.fr/"
+tier = 2
+scopes = ["dataset", "gov"]
+caps = ["search", "dataset"]
+transport = "plain"
+pool_role = "scope_only"
+limits = { rps = 1.0, burst = 2, concurrency = 2, timeout_ms = 8000, cache_ttl_s = 14400 }
+
+[op.search]
+summary = "Find datasets published on the French open data portal by keyword."
+method = "GET"
+url = "https://www.data.gouv.fr/api/1/datasets/"
+headers = { Accept = "application/json", "X-Fields" = "data{id,title,page,description,last_update,organization{id,name},license,frequency},total" }
+response = "json"
+returns = "records"
+examples = ['source.call("data_gouv_fr.search", { query: "transport", limit: 2 })']
+probe = { params = { query = "transport", limit = 2 }, min_results = 1, fixture = "fixtures/w6b/data_gouv_fr/search/default.json" }
+
+[op.search.params]
+query = { type = "string", required = true, to = "q", doc = "Dataset keywords, preferably in French" }
+limit = { type = "int", default = 10, min = 1, max = 50, to = "page_size", doc = "Maximum datasets per page" }
+page = { type = "int", min = 1, doc = "One-based page number" }
+
+[op.search.map]
+total = ".total"
+items = '''(.data // [])[] | select(.page and (.title | first_str)) | {
+  id: .id,
+  title: (.title | collapse_ws),
+  description: (.description | strip_tags),
+  organization: .organization.name,
+  organizationId: .organization.id,
+  license: .license,
+  frequency: .frequency,
+  updated: (.last_update | parse_date),
+  url: .page
+}'''
+hit = '''{
+  title: .title,
+  url: .url,
+  snippet: ([.organization, .license, (.description // "")[:280]] | map(first_str // empty) | join(" · ")),
+  date: .updated,
+  dateSource: "api"
+}'''

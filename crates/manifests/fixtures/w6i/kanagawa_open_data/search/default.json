@@ -1,0 +1,33 @@
+{
+  "version": 1,
+  "source": "kanagawa_open_data",
+  "op": "search",
+  "recordedAt": "2026-12-31T09:23:58Z",
+  "exchanges": [
+    {
+      "request": {
+        "method": "GET",
+        "url": "https://catalog.opendata.pref.kanagawa.jp/api/3/action/package_search?q=%E4%BA%BA%E5%8F%A3&rows=2",
+        "headersSubset": {
+          "accept": "application/json"
+        },
+        "bodySha256": null
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "content-type",
+            "application/json;charset=utf-8"
+          ],
+          [
+            "cache-control",
+            "public, max-age=0, must-revalidate"
+          ]
+        ],
+        "bodyText": "{\"success\":true,\"result\":{\"count\":121,\"results\":[{\"id\":\"dc16bfc0-c90c-4981-a16d-06fd567bade2\",\"name\":\"8b6cb1320ca1a382155bf23ff7011cf6\",\"title\":\"令和元年住民基本台帳人口\",\"notes\":\"毎年1月1日現在の住民基本台帳人口（住民票に記載されている者の数）及び世帯数\",\"metadata_created\":\"2023-12-07T00:00:00\",\"metadata_modified\":\"2024-01-23T08:44:04.004371\",\"license_id\":\"cc-by\",\"license_title\":\"クリエイティブ・コモンズ-表示(CC-BY)\",\"organization\":{\"name\":\"010\",\"title\":\"神奈川県政策局\"},\"resources\":[{\"id\":\"2560c3a4-1686-4922-a728-58bb404adddb\",\"name\":\"平成31年 - 平成31年1月1日現在（確報値）\",\"format\":\"XLS\",\"url\":\"https://catalog.opendata.pref.kanagawa.jp/dataset/dc16bfc0-c90c-4981-a16d-06fd567bade2/resource/2560c3a4-1686-4922-a728-58bb404adddb/download/20190101.xls\"}]},{\"id\":\"4509ba38-3c32-4651-a179-fe94097e3ddc\",\"name\":\"83cd9bb77ae34a36a98503863df828f2\",\"title\":\"令和８年住民基本台帳人口\",\"notes\":\"毎年１月１日現在の住民基本台帳人口（住民票に記載されている者の数）及び世帯数\",\"metadata_created\":\"2026-07-27T07:02:20.517046\",\"metadata_modified\":\"2026-07-29T23:59:51.814031\",\"license_id\":\"cc-by\",\"license_title\":\"クリエイティブ・コモンズ-表示(CC-BY)\",\"organization\":{\"name\":\"010\",\"title\":\"神奈川県政策局\"},\"resources\":[{\"id\":\"e21a3b51-af5a-4349-883a-098e2b32b409\",\"name\":\"市町村別人口、世帯数（2026(令和8)年1月1日現在）（確報値）\",\"format\":\"\",\"url\":\"https://catalog.opendata.pref.kanagawa.jp/dataset/4509ba38-3c32-4651-a179-fe94097e3ddc/resource/e21a3b51-af5a-4349-883a-098e2b32b409/download/01_20260101jinkou.xlsx\"}]}]}}",
+        "bodyB64": null
+      }
+    }
+  ]
+}

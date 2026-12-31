@@ -1,0 +1,33 @@
+{
+  "version": 1,
+  "source": "stan_forums",
+  "op": "search",
+  "recordedAt": "2026-12-31T09:22:40Z",
+  "exchanges": [
+    {
+      "request": {
+        "method": "GET",
+        "url": "https://discourse.mc-stan.org/search.json?q=hierarchical+model",
+        "headersSubset": {
+          "accept": "application/json"
+        },
+        "bodySha256": null
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "content-type",
+            "application/json; charset=utf-8"
+          ],
+          [
+            "cache-control",
+            "no-cache, no-store"
+          ]
+        ],
+        "bodyText": "{\"posts\":[{\"id\":104253,\"created_at\":\"2021-05-25T11:18:38.887Z\",\"like_count\":2,\"blurb\":\"So I was actually looking around for something else (scalability/massive parallelism) when I stumbled across this thread: https://discourse.mc-stan.org/t/scalable-bayesian-multilevel-modeling/9149/31 Scalable Bayesian multilevel modeling - #31 by andrewgelman https://discourse.mc-stan.org/t/scala...\",\"post_number\":1,\"topic_id\":22683},{\"id\":71723,\"created_at\":\"2020-05-18T23:30:03.430Z\",\"like_count\":0,\"blurb\":\"Hi, I’m trying to work out a way to efficiently do model comparison for very different models, please see below I am currently attempting to create a model that comes in the form of a hierarchical regression. Lines are fit to a set of data, and the slopes of each lines are assumed to be drawn fro...\",\"post_number\":1,\"topic_id\":15230}],\"topics\":[{\"id\":22683,\"title\":\"The Monster Model | Hierarchical ODE models\",\"slug\":\"the-monster-model-hierarchical-ode-models\",\"posts_count\":18,\"created_at\":\"2021-05-25T11:18:38.720Z\",\"last_posted_at\":\"2022-11-09T07:54:29.266Z\"},{\"id\":15230,\"title\":\"Help needed- Model Averaging in Hierarchical Model\",\"slug\":\"help-needed-model-averaging-in-hierarchical-model\",\"posts_count\":9,\"created_at\":\"2020-05-18T23:30:03.244Z\",\"last_posted_at\":\"2020-05-29T22:11:15.011Z\"}],\"grouped_search_result\":{\"more_full_page_results\":true,\"term\":\"hierarchical model\"}}",
+        "bodyB64": null
+      }
+    }
+  ]
+}

@@ -1,0 +1,208 @@
+protocol = "mediawiki"
+
+[[instance]]
+id = "wikisource_zh"
+name = "Wikisource (中文维基文库)"
+summary = "Chinese primary texts including classical literature, historical records, poetry, laws and official documents."
+aliases = ["中文维基文库", "维基文库", "維基文庫", "中文維基文庫", "中文古籍", "Chinese Wikisource", "zh.wikisource", "zh.wikisource.org"]
+home_url = "https://zh.wikisource.org"
+base_url = "https://zh.wikisource.org/w/api.php"
+scopes = ["reference", "academic.humanities"]
+caps = ["search", "lookup", "fulltext"]
+tier = 1
+pool_role = "explicit"
+limits = { rps = 2.0, burst = 5, concurrency = 2, timeout_ms = 8000, cache_ttl_s = 21600, host_bucket = "wikimedia.org" }
+probe = { op = "search", params = { query = "史記", limit = 2 }, min_results = 1 }
+
+[[instance]]
+id = "wiktionary_zh"
+name = "Wiktionary (中文维基词典)"
+summary = "Chinese dictionary entries for characters, words, idioms, pronunciations, regional readings, etymology and translations."
+aliases = ["中文维基词典", "维基词典", "維基詞典", "中文維基詞典", "汉字读音", "Chinese Wiktionary", "zh.wiktionary", "zh.wiktionary.org"]
+home_url = "https://zh.wiktionary.org"
+base_url = "https://zh.wiktionary.org/w/api.php"
+scopes = ["reference"]
+caps = ["search", "lookup"]
+tier = 1
+pool_role = "explicit"
+limits = { rps = 2.0, burst = 5, concurrency = 2, timeout_ms = 8000, cache_ttl_s = 21600, host_bucket = "wikimedia.org" }
+probe = { op = "search", params = { query = "漢字", limit = 2 }, min_results = 1 }
+
+[[instance]]
+id = "wikibooks_zh"
+name = "Wikibooks (中文维基教科书)"
+summary = "Chinese-language open textbooks and study guides in mathematics, programming, languages and science."
+aliases = ["中文维基教科书", "维基教科书", "維基教科書", "中文維基教科書", "中文开放教材", "Chinese Wikibooks", "zh.wikibooks", "zh.wikibooks.org"]
+home_url = "https://zh.wikibooks.org"
+base_url = "https://zh.wikibooks.org/w/api.php"
+scopes = ["reference", "docs"]
+caps = ["search", "lookup", "book"]
+tier = 1
+pool_role = "explicit"
+limits = { rps = 2.0, burst = 5, concurrency = 2, timeout_ms = 8000, cache_ttl_s = 21600, host_bucket = "wikimedia.org" }
+probe = { op = "search", params = { query = "微積分", limit = 2 }, min_results = 1 }
+
+[[instance]]
+id = "wikivoyage_zh"
+name = "Wikivoyage (中文维基导游)"
+summary = "Chinese destination guides with regional geography, public transport, attractions and local travel information."
+aliases = ["中文维基导游", "维基导游", "維基導遊", "中文維基導遊", "中文旅行指南", "Chinese Wikivoyage", "zh.wikivoyage", "zh.wikivoyage.org"]
+home_url = "https://zh.wikivoyage.org"
+base_url = "https://zh.wikivoyage.org/w/api.php"
+scopes = ["reference.geo"]
+caps = ["search", "lookup"]
+tier = 2
+pool_role = "explicit"
+limits = { rps = 2.0, burst = 5, concurrency = 2, timeout_ms = 8000, cache_ttl_s = 21600, host_bucket = "wikimedia.org" }
+probe = { op = "search", params = { query = "北京", limit = 2 }, min_results = 1 }
+
+[[instance]]
+id = "wikiquote_zh"
+name = "Wikiquote (中文维基语录)"
+summary = "Chinese quotations grouped by person, literary work and topic, with attribution and source notes where available."
+aliases = ["中文维基语录", "维基语录", "維基語錄", "中文維基語錄", "中文名人名言", "Chinese Wikiquote", "zh.wikiquote", "zh.wikiquote.org"]
+home_url = "https://zh.wikiquote.org"
+base_url = "https://zh.wikiquote.org/w/api.php"
+scopes = ["reference"]
+caps = ["search", "lookup"]
+tier = 2
+pool_role = "explicit"
+limits = { rps = 2.0, burst = 5, concurrency = 2, timeout_ms = 8000, cache_ttl_s = 21600, host_bucket = "wikimedia.org" }
+probe = { op = "search", params = { query = "鲁迅", limit = 2 }, min_results = 1 }
+
+[[instance]]
+id = "wikiversity_zh"
+name = "Wikiversity (中文维基学院)"
+summary = "Chinese educational resources, lectures, study notes and collaborative learning projects."
+aliases = ["中文维基学院", "维基学院", "維基學院", "中文維基學院", "中文教学资源", "Chinese Wikiversity", "zh.wikiversity", "zh.wikiversity.org"]
+home_url = "https://zh.wikiversity.org"
+base_url = "https://zh.wikiversity.org/w/api.php"
+scopes = ["reference"]
+caps = ["search", "lookup"]
+tier = 2
+pool_role = "explicit"
+limits = { rps = 2.0, burst = 5, concurrency = 2, timeout_ms = 8000, cache_ttl_s = 21600, host_bucket = "wikimedia.org" }
+probe = { op = "search", params = { query = "數學", limit = 2 }, min_results = 1 }
+
+[[instance]]
+id = "wikinews_zh"
+name = "Wikinews (中文维基新闻)"
+summary = "Chinese-language archive of community news reports on world events, politics, science and culture."
+aliases = ["中文维基新闻", "维基新闻", "維基新聞", "中文維基新聞", "Chinese Wikinews", "zh.wikinews", "zh.wikinews.org"]
+home_url = "https://zh.wikinews.org"
+base_url = "https://zh.wikinews.org/w/api.php"
+scopes = ["news"]
+caps = ["search", "lookup"]
+tier = 2
+pool_role = "explicit"
+limits = { rps = 2.0, burst = 5, concurrency = 2, timeout_ms = 8000, cache_ttl_s = 21600, host_bucket = "wikimedia.org" }
+probe = { op = "search", params = { query = "气候", limit = 2 }, min_results = 1 }
+
+[[instance]]
+id = "wikisource_ja"
+name = "Wikisource (日本語版)"
+summary = "Japanese primary texts, including historical documents, laws, the Japanese constitution, essays and literature."
+aliases = ["日文维基文库", "日语维基文库", "日本語ウィキソース", "Japanese Wikisource", "ja.wikisource", "ja.wikisource.org"]
+home_url = "https://ja.wikisource.org"
+base_url = "https://ja.wikisource.org/w/api.php"
+scopes = ["reference", "academic.humanities"]
+caps = ["search", "lookup", "fulltext"]
+tier = 1
+pool_role = "explicit"
+limits = { rps = 2.0, burst = 5, concurrency = 2, timeout_ms = 8000, cache_ttl_s = 21600, host_bucket = "wikimedia.org" }
+probe = { op = "search", params = { query = "日本国憲法", limit = 2 }, min_results = 1 }
+
+[[instance]]
+id = "wikisource_fr"
+name = "Wikisource (français)"
+summary = "French primary texts, digitized literature, poetry, historical journals and critical editions."
+aliases = ["法语维基文库", "Wikisource francophone", "French Wikisource", "fr.wikisource", "fr.wikisource.org"]
+home_url = "https://fr.wikisource.org"
+base_url = "https://fr.wikisource.org/w/api.php"
+scopes = ["reference", "academic.humanities"]
+caps = ["search", "lookup", "fulltext"]
+tier = 1
+pool_role = "explicit"
+limits = { rps = 2.0, burst = 5, concurrency = 2, timeout_ms = 8000, cache_ttl_s = 21600, host_bucket = "wikimedia.org" }
+probe = { op = "search", params = { query = "Victor Hugo", limit = 2 }, min_results = 1 }
+
+[[instance]]
+id = "wikisource_de"
+name = "Wikisource (Deutsch)"
+summary = "German primary texts and digitized historical editions of literature, correspondence and reference works."
+aliases = ["德语维基文库", "deutschsprachige Wikisource", "German Wikisource", "de.wikisource", "de.wikisource.org"]
+home_url = "https://de.wikisource.org"
+base_url = "https://de.wikisource.org/w/api.php"
+scopes = ["reference", "academic.humanities"]
+caps = ["search", "lookup", "fulltext"]
+tier = 1
+pool_role = "explicit"
+limits = { rps = 2.0, burst = 5, concurrency = 2, timeout_ms = 8000, cache_ttl_s = 21600, host_bucket = "wikimedia.org" }
+probe = { op = "search", params = { query = "Goethe", limit = 2 }, min_results = 1 }
+
+[[instance]]
+id = "wikisource_es"
+name = "Wikisource (español)"
+summary = "Spanish primary texts, including poetry, literature and historical documents from Spain and Latin America."
+aliases = ["西班牙语维基文库", "Wikisource en español", "Spanish Wikisource", "es.wikisource", "es.wikisource.org"]
+home_url = "https://es.wikisource.org"
+base_url = "https://es.wikisource.org/w/api.php"
+scopes = ["reference", "academic.humanities"]
+caps = ["search", "lookup", "fulltext"]
+tier = 1
+pool_role = "explicit"
+limits = { rps = 2.0, burst = 5, concurrency = 2, timeout_ms = 8000, cache_ttl_s = 21600, host_bucket = "wikimedia.org" }
+probe = { op = "search", params = { query = "Cervantes", limit = 2 }, min_results = 1 }
+
+[[instance]]
+id = "mediawiki_docs"
+name = "MediaWiki Documentation"
+summary = "MediaWiki project documentation on wiki administration, extensions, parsing, APIs and site development."
+aliases = ["MediaWiki 文档", "mediawiki.org", "MediaWiki manual", "www.mediawiki.org"]
+home_url = "https://www.mediawiki.org"
+base_url = "https://www.mediawiki.org/w/api.php"
+scopes = ["docs", "code"]
+caps = ["search", "lookup"]
+tier = 1
+pool_role = "explicit"
+limits = { rps = 2.0, burst = 5, concurrency = 2, timeout_ms = 8000, cache_ttl_s = 21600, host_bucket = "wikimedia.org" }
+probe = { op = "search", params = { query = "Parser", limit = 2 }, min_results = 1 }
+
+[[instance]]
+id = "gentoo_wiki"
+name = "Gentoo Wiki"
+summary = "Gentoo Linux installation, Portage package management, kernel configuration and desktop setup guides."
+aliases = ["Gentoo 文档", "Gentoo 维基", "Gentoo Linux wiki", "Portage docs", "wiki.gentoo.org"]
+home_url = "https://wiki.gentoo.org"
+base_url = "https://wiki.gentoo.org/api.php"
+scopes = ["docs", "code"]
+caps = ["search"]
+tier = 1
+pool_role = "explicit"
+probe = { op = "search", params = { query = "Portage", limit = 2 }, min_results = 1 }
+
+[[instance]]
+id = "nixos_wiki"
+name = "Official NixOS Wiki"
+summary = "NixOS configuration, Nixpkgs packages, flakes, hardware and desktop setup guides."
+aliases = ["NixOS 文档", "NixOS 维基", "NixOS wiki", "Nixpkgs wiki", "wiki.nixos.org"]
+home_url = "https://wiki.nixos.org"
+base_url = "https://wiki.nixos.org/w/api.php"
+scopes = ["docs", "code"]
+caps = ["search"]
+tier = 1
+pool_role = "explicit"
+probe = { op = "search", params = { query = "Wayland", limit = 2 }, min_results = 1 }
+
+[[instance]]
+id = "kde_community_wiki"
+name = "KDE Community Wiki"
+summary = "KDE developer and contributor documentation for Plasma, KDE Frameworks, application teams and release planning."
+aliases = ["KDE 开发者维基", "KDE 社区", "KDE wiki", "Plasma wiki", "community.kde.org"]
+home_url = "https://community.kde.org"
+base_url = "https://community.kde.org/api.php"
+scopes = ["docs", "code"]
+caps = ["search"]
+tier = 1
+pool_role = "explicit"
+probe = { op = "search", params = { query = "Plasma", limit = 2 }, min_results = 1 }

@@ -1,0 +1,46 @@
+id = "open_vsx"
+name = "Open VSX Registry"
+summary = "Eclipse Open VSX extensions for VSCodium and compatible editors, including versions, publisher verification and download counts."
+aliases = ["open-vsx.org", "openvsx", "vscodium extensions", "VSCodium 插件"]
+home_url = "https://open-vsx.org/"
+tier = 1
+scopes = ["code"]
+caps = ["search"]
+transport = "plain"
+pool_role = "scope_only"
+limits = { rps = 2.0, burst = 4, concurrency = 2, timeout_ms = 6000, cache_ttl_s = 21600, host_bucket = "open-vsx.org" }
+
+[op.search]
+summary = "Search Open VSX extensions by function or publisher and link to their marketplace pages."
+method = "GET"
+url = "https://open-vsx.org/api/-/search"
+headers = { Accept = "application/json" }
+response = "json"
+returns = "records"
+probe = { params = { query = "python", limit = 3 }, min_results = 2, fixture = "fixtures/w6a/open_vsx/search/default.json" }
+examples = ['source.call("open_vsx.search", { query: "python", limit: 3 })']
+
+[op.search.params]
+query = { type = "string", required = true, doc = "Extension name, namespace or keywords" }
+limit = { type = "int", default = 10, min = 1, max = 50, to = "size", doc = "Maximum results to return" }
+category = { type = "string", doc = "Extension category such as Programming Languages" }
+offset = { type = "int", min = 0, doc = "Number of extensions to skip" }
+
+[op.search.map]
+error = ".error"
+items = '''.extensions[] | select(.namespace and .name) | {
+  id: (.namespace + "." + .name),
+  name: (.displayName // .name),
+  version, description, verified, deprecated,
+  downloads: .downloadCount,
+  updated: (.timestamp | parse_date),
+  url: ("https://open-vsx.org/extension/" + .namespace + "/" + .name)
+}'''
+hit = '''{
+  title: (.name + " (" + .id + ")"),
+  url,
+  snippet: ([.version, (if .deprecated then "Deprecated" else null end), .description]
+    | map(select(. != null and . != "")) | join(" · "))[0:280],
+  date: .updated,
+  dateSource: "api"
+}'''

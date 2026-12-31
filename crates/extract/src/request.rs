@@ -274,7 +274,7 @@ pub async fn send_get_with_redirects(
             req = req.header(k, v);
         }
 
-        let resp = deps.net.send(req, profile, &ncx).await?;
+        let mut resp = deps.net.send(req, profile, &ncx).await?;
         if REDIRECT_STATUSES.contains(&resp.status) {
             if hop == MAX_REDIRECTS {
                 return Err(FsmError::upstream(
@@ -296,12 +296,13 @@ pub async fn send_get_with_redirects(
             current = next;
             continue;
         }
-        let final_url = if resp.final_url.is_empty() {
-            current
-        } else {
-            resp.final_url.clone()
-        };
-        return Ok((final_url, resp));
+        if resp.final_url.is_empty() {
+            resp.final_url = current;
+        } else if resp.final_url != current {
+            check_http_url_offline(&resp.final_url, deps)?;
+            check_tainted_host(&resp.final_url, cx).await?;
+        }
+        return Ok((resp.final_url.clone(), resp));
     }
 
     Err(FsmError::upstream(

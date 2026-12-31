@@ -6,9 +6,9 @@
 //! answer-type cues (dates, versions, prices), and deduplicates near-identical passages while
 //! enforcing source diversity.
 
-use bm25::{DefaultTokenizer, Document, Language, SearchEngineBuilder, Tokenizer};
+use bm25::{DefaultTokenizer, EmbedderBuilder, Language, Scorer, Tokenizer};
 use fsm_core::AskPassage;
-use fsm_core::url_canon::{host_of, normalize_url};
+use fsm_core::url_canon::{host_of, url_key};
 use rapidfuzz::fuzz;
 use regex::Regex;
 use std::collections::{HashMap, HashSet};
@@ -231,11 +231,63 @@ fn is_cjk(ch: char) -> bool {
 struct Window<'a> {
     doc: &'a CandidateDoc,
     canon_url: String,
-    host: String,
+    authority_bonus: f64,
+    title_phrase_match: bool,
+    edition: Option<Edition<'a>>,
     text: String,
     lower_text: String,
     lower_chars: Vec<char>,
     tokens: HashSet<String>,
+}
+
+/// Only a single requested year can distinguish competing editions. Dates
+/// in the publication metadata and unrelated years in prose say nothing
+/// about which edition a passage describes.
+fn requested_year<'a>(tokens: &'a [String], intent: &QueryIntent) -> Option<&'a str> {
+    if !intent.wants_date {
+        return None;
+    }
+    let mut years = tokens.iter().filter(|term| is_year(term));
+    let year = years.next()?;
+    years.all(|other| other == year).then_some(year)
+}
+
+fn is_year(term: &str) -> bool {
+    matches!(
+        term.as_bytes(),
+        [b'1' | b'2', b'0'..=b'9', b'0'..=b'9', b'0'..=b'9']
+    )
+}
+
+#[derive(Debug, Clone, Copy)]
+enum Edition<'a> {
+    Requested(&'a str),
+    Other(&'a str),
+}
+
+/// Associate a year with its adjacent subject ("2026 event" or "event 2026").
+/// A registration date in the same paragraph is a much weaker signal.
+fn edition<'a>(terms: &[String], year: &str, subjects: &'a [String]) -> Option<Edition<'a>> {
+    let mut other = None;
+    let words = terms.iter().filter(|word| *word != "年");
+    for (left, right) in words.clone().zip(words.skip(1)) {
+        let (date, name) = if is_year(left) {
+            (left, right)
+        } else if is_year(right) {
+            (right, left)
+        } else {
+            continue;
+        };
+        if !is_year(name)
+            && let Some(subject) = subjects.iter().find(|&s| s == name)
+        {
+            if date == year {
+                return Some(Edition::Requested(subject));
+            }
+            other = Some(Edition::Other(subject));
+        }
+    }
+    other
 }
 
 /// Extract the question's core entity tokens (both stemmed and raw lowercase forms)
@@ -350,26 +402,45 @@ fn domain_authority_bonus(host: &str, entity_raw: &[String]) -> f64 {
     bonus
 }
 
-/// Collect factual anchors (4-digit years for date questions, dotted versions for version
-/// questions) that are corroborated across >= 2 distinct hosts (excluding tokens already
-/// present in the question itself).
+/// Collect facts corroborated by independent hosts. Normalize complete dates
+/// before counting so "1 March 2026" agrees with "2026年3月1日" even when
+/// the question itself already supplies the year.
 fn collect_corroborated_facts(
     docs: &[CandidateDoc],
     q_lower: &str,
     intent: &QueryIntent,
+    year: Option<&str>,
 ) -> HashMap<String, usize> {
     static YEAR_RE: LazyLock<Regex> =
         LazyLock::new(|| Regex::new(r"\b((?:19|20)\d{2})\b").expect("year re"));
+    static DAY_RE: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(concat!(
+            r"(?i)(?-u:\b)[0-9]{4}\s*年\s*[0-9]{1,2}\s*月\s*[0-9]{1,2}\s*日|",
+            r"(?-u:\b)(?:[0-9]{4}[-/][0-9]{1,2}[-/][0-9]{1,2}|",
+            r"[a-z]{3,9}\.?\s+[0-9]{1,2}(?:st|nd|rd|th)?,?\s+[0-9]{4}|",
+            r"[0-9]{1,2}(?:st|nd|rd|th)?\s+[a-z]{3,9}\.?,?\s+[0-9]{4})(?-u:\b)"
+        ))
+        .expect("full date")
+    });
     static VER_RE: LazyLock<Regex> =
         LazyLock::new(|| Regex::new(r"\b(\d+\.\d+(?:\.\d+)?)\b").expect("ver re"));
 
     let mut host_sets: HashMap<String, HashSet<String>> = HashMap::new();
+    let mut days: HashMap<String, HashSet<&str>> = HashMap::new();
     for doc in docs {
         let host = host_of(&doc.url);
         if host.is_empty() {
             continue;
         }
         if intent.wants_date {
+            for day in DAY_RE.find_iter(&doc.text) {
+                if let Some(iso) = fsm_core::dates::normalize_date(day.as_str()) {
+                    days.entry(iso.clone()).or_default().insert(day.as_str());
+                    host_sets.entry(iso).or_default().insert(host.clone());
+                }
+            }
+        }
+        if intent.wants_date && year.is_none() {
             for cap in YEAR_RE.captures_iter(&doc.text) {
                 let y = &cap[1];
                 if !q_lower.contains(y) {
@@ -392,10 +463,20 @@ fn collect_corroborated_facts(
             }
         }
     }
-    host_sets
-        .into_iter()
-        .filter_map(|(fact, hosts)| (hosts.len() >= 2).then_some((fact, hosts.len())))
-        .collect()
+    let mut facts = HashMap::new();
+    for (fact, hosts) in host_sets {
+        if hosts.len() < 2 {
+            continue;
+        }
+        if let Some(spellings) = days.get(&fact) {
+            for spelling in spellings {
+                facts.insert((*spelling).to_owned(), hosts.len());
+            }
+        } else {
+            facts.insert(fact, hosts.len());
+        }
+    }
+    facts
 }
 
 fn consensus_bonus(text: &str, corroborated: &HashMap<String, usize>) -> f64 {
@@ -417,113 +498,161 @@ fn consensus_bonus(text: &str, corroborated: &HashMap<String, usize>) -> f64 {
     }
 }
 
-/// Select the top `max_passages` diverse passages answering `question`.
+/// Preserve the exact token sequence (including CJK n-grams and dotted
+/// versions) without repeatedly stemming every overlapping window.
+#[derive(Default)]
+struct Tokenized;
+
+impl Tokenizer for Tokenized {
+    fn tokenize(&self, text: &str) -> Vec<String> {
+        text.split_ascii_whitespace().map(str::to_owned).collect()
+    }
+}
+
+fn window_scores(query: &[String], corpus: Vec<String>, total_tokens: usize) -> Vec<f64> {
+    let avgdl = (total_tokens as f64 / corpus.len() as f64) as f32;
+    let embedder = EmbedderBuilder::<u32, Tokenized>::with_avgdl(avgdl)
+        .k1(1.4)
+        .b(0.5)
+        .build();
+    let query = embedder.embed(&query.join(" "));
+    let query_ids: HashSet<_> = query.indices().copied().collect();
+    let mut scores = vec![0.0; corpus.len()];
+    let mut scorer = Scorer::new();
+    for (id, terms) in corpus.into_iter().enumerate() {
+        let mut embedding = embedder.embed(&terms);
+        // Length and frequency weights already include every term. The
+        // single-query index only needs postings for the question itself.
+        embedding.retain(|term| query_ids.contains(&term.index));
+        scorer.upsert(&id, embedding);
+    }
+    let matches = scorer.matches(&query);
+    if let Some(best) = matches.first().filter(|m| m.score > 0.0) {
+        for result in &matches {
+            scores[result.id] = f64::from(result.score) / f64::from(best.score);
+        }
+    }
+    scores
+}
+
+/// Select the top diverse passages answering the question.
 pub fn select_passages(
     question: &str,
     docs: &[CandidateDoc],
     max_passages: usize,
 ) -> Vec<AskPassage> {
+    rank_passages(question, docs, max_passages).0
+}
+
+/// Return excluded document ranks as well, so the agent cannot re-introduce
+/// a competing edition from the original search snippet or page.
+pub(crate) fn rank_passages(
+    question: &str,
+    docs: &[CandidateDoc],
+    max_passages: usize,
+) -> (Vec<AskPassage>, HashSet<usize>) {
+    let mut excluded = HashSet::new();
     if question.trim().is_empty() || docs.is_empty() || max_passages == 0 {
-        return Vec::new();
+        return (Vec::new(), excluded);
     }
 
     let tok = PassageTokenizer::new();
-    let mut q_tokens = tok.tokenize_terms(question, true);
-    if q_tokens.is_empty() {
-        q_tokens = tok.tokenize_terms(question, false);
-    }
-    let q_set: HashSet<String> = q_tokens.iter().cloned().collect();
+    let q_tokens = tok.tokenize(question);
+    let q_set: HashSet<_> = q_tokens.iter().map(String::as_str).collect();
+    let mut q_sorted: Vec<_> = q_set.iter().copied().collect();
+    q_sorted.sort_unstable();
     let q_norm: String = question.nfkc().collect::<String>().to_lowercase();
     let q_chars: Vec<char> = q_norm.chars().collect();
     let q_intent = QueryIntent::from_question(&q_norm);
     let (entity_raw, entity_stemmed, entity_phrases) = extract_entity_signals(question, &tok);
-    let corroborated = collect_corroborated_facts(docs, &q_norm, &q_intent);
+    let year = requested_year(&q_tokens, &q_intent);
+    let corroborated = collect_corroborated_facts(docs, &q_norm, &q_intent, year);
 
-    let mut windows: Vec<Window<'_>> = Vec::new();
+    let mut windows = Vec::new();
+    let mut corpus = Vec::new();
+    let mut total_tokens = 0;
     for doc in docs {
-        let canon = normalize_url(&doc.url);
-        let canon_url = if canon.is_empty() {
-            doc.url.trim().to_owned()
-        } else {
-            canon
-        };
-        let host = host_of(&doc.url);
-        let chunks = extract_sentence_windows(&doc.text, doc.is_full_page);
-        for text in chunks {
-            let norm: String = text.nfkc().collect::<String>().to_lowercase();
-            let toks: HashSet<String> = tok.tokenize_terms(&text, true).into_iter().collect();
-            let lower_chars = norm.chars().collect();
+        let canon_url = url_key(&doc.url);
+        let authority_bonus = domain_authority_bonus(&host_of(&doc.url), &entity_raw);
+        let title = doc.title.to_lowercase();
+        let title_phrase_match = entity_phrases.iter().any(|p| title.contains(p));
+        let title_terms = tok.tokenize_terms(&doc.title, true);
+        let title_year = year.and_then(|y| edition(&title_terms, y, &entity_stemmed));
+        let title_prefix = title_terms.join(" ");
+        for text in extract_sentence_windows(&doc.text, doc.is_full_page) {
+            let norm = text.nfkc().collect::<String>().to_lowercase();
+            let terms = tok.tokenize_terms(&text, true);
+            let body_year = year.and_then(|y| edition(&terms, y, &entity_stemmed));
+            // A matching title can discuss a predecessor (Server 2025 vs
+            // Server 2022). A matching body can also live under a newer title
+            // on a recurring event's website. Keep either explicit match.
+            let edition = match (title_year, body_year) {
+                (_, Some(Edition::Requested(_))) => body_year,
+                (Some(Edition::Requested(_)), _) => title_year,
+                _ => body_year.or(title_year),
+            };
+            if title_terms.is_empty() && terms.is_empty() {
+                // The BM25 tokenizer falls back to retaining stop words for
+                // otherwise empty documents, unlike the body coverage signal.
+                let all = tok.tokenize_terms(&format!("{} — {text}", doc.title), false);
+                total_tokens += all.len();
+                corpus.push(all.join(" "));
+            } else {
+                total_tokens += title_terms.len() + terms.len();
+                corpus.push(format!("{title_prefix} {}", terms.join(" ")));
+            }
             windows.push(Window {
                 doc,
                 canon_url: canon_url.clone(),
-                host: host.clone(),
+                authority_bonus,
+                title_phrase_match,
+                edition,
                 text,
+                lower_chars: norm.chars().collect(),
                 lower_text: norm,
-                lower_chars,
-                tokens: toks,
+                tokens: terms.into_iter().collect(),
             });
         }
     }
-
     if windows.is_empty() {
-        return Vec::new();
+        return (Vec::new(), excluded);
     }
 
-    // 1. Score all windows with BM25 (using our CJK-aware PassageTokenizer).
-    let bm25_docs: Vec<Document<usize>> = windows
-        .iter()
-        .enumerate()
-        .map(|(i, w)| {
-            // Include doc title in BM25 text lightly so title-anchored facts match cleanly.
-            let combined = if w.doc.title.is_empty() {
-                w.text.clone()
-            } else {
-                format!("{} — {}", w.doc.title, w.text)
-            };
-            Document::new(i, combined)
-        })
-        .collect();
-
-    let engine = SearchEngineBuilder::<usize, u32, PassageTokenizer>::with_tokenizer_and_documents(
-        PassageTokenizer::new(),
-        bm25_docs,
-    )
-    .k1(1.4)
-    .b(0.5)
-    .build();
-
-    let mut bm25_scores: HashMap<usize, f64> = HashMap::new();
-    let mut max_bm25 = 0.0_f64;
-    for res in engine.search(question, windows.len()) {
-        let s = f64::from(res.score);
-        if s > max_bm25 {
-            max_bm25 = s;
+    // Compare editions only for the same subject. Other entities in the
+    // question may legitimately have different dates.
+    let mut matched_subjects = HashSet::new();
+    if year.is_some() {
+        for w in &windows {
+            if let Some(Edition::Requested(subject)) = w.edition {
+                matched_subjects.insert(subject);
+            }
         }
-        bm25_scores.insert(res.document.id, s);
     }
-
-    // 2. Blend BM25 + rapidfuzz + coverage + entity-mention + phrase + authority + consensus + search-rank prior.
+    let competes = |w: &Window<'_>| matches!(w.edition, Some(Edition::Other(subject)) if matched_subjects.contains(subject));
+    if !matched_subjects.is_empty() {
+        excluded.extend(windows.iter().filter(|w| competes(w)).map(|w| w.doc.rank));
+        for w in &windows {
+            if matches!(w.edition, Some(Edition::Requested(_))) {
+                excluded.remove(&w.doc.rank);
+            }
+        }
+    }
+    let bm25_scores = window_scores(&q_tokens, corpus, total_tokens);
     let mut scored: Vec<(usize, f64)> = Vec::with_capacity(windows.len());
     for (idx, w) in windows.iter().enumerate() {
-        let bm25_norm = if max_bm25 > 0.0 {
-            bm25_scores.get(&idx).copied().unwrap_or(0.0) / max_bm25
-        } else {
+        if competes(w) || excluded.contains(&w.doc.rank) {
+            continue;
+        }
+        let bm25_norm = bm25_scores[idx];
+        let matched = q_sorted.iter().filter(|&&t| w.tokens.contains(t)).count();
+        let coverage = matched as f64 / q_sorted.len().max(1) as f64;
+        let fuzzy = if q_chars.len() < 2 || w.lower_chars.is_empty() {
             0.0
-        };
-
-        let fuzzy = if q_chars.len() >= 2 && !w.lower_chars.is_empty() {
+        } else if coverage == 1.0 {
+            1.0
+        } else {
             let full_r = fuzz::ratio(q_chars.iter().copied(), w.lower_chars.iter().copied());
-            let ts_r = token_set_ratio(&q_tokens, &w.tokens);
-            full_r.max(ts_r)
-        } else {
-            0.0
-        };
-
-        let coverage = if !q_set.is_empty() {
-            let matched = q_set.iter().filter(|t| w.tokens.contains(*t)).count();
-            (matched as f64) / (q_set.len() as f64)
-        } else {
-            0.0
+            full_r.max(token_set_ratio(&q_sorted, &q_set, &w.tokens))
         };
 
         // Prefer passages whose BODY mentions the question's core entity tokens.
@@ -543,26 +672,18 @@ pub fn select_passages(
         };
 
         // Bonus for exact entity/version phrase match in body (or title+body).
-        let phrase_bonus = if entity_phrases.is_empty() {
-            0.0
-        } else if entity_phrases
+        let phrase_bonus = if entity_phrases
             .iter()
             .any(|p| w.lower_text.contains(p.as_str()))
         {
             0.12
+        } else if w.title_phrase_match {
+            0.05
         } else {
-            let title_lower = w.doc.title.to_lowercase();
-            if entity_phrases
-                .iter()
-                .any(|p| title_lower.contains(p.as_str()))
-            {
-                0.05
-            } else {
-                0.0
-            }
+            0.0
         };
 
-        let authority_bonus = domain_authority_bonus(&w.host, &entity_raw);
+        let authority_bonus = w.authority_bonus;
         let fact_consensus = consensus_bonus(&w.text, &corroborated);
         let cue_bonus = q_intent.bonus(&w.text);
         let page_bonus = if w.doc.is_full_page { 0.06 } else { 0.0 };
@@ -627,7 +748,7 @@ pub fn select_passages(
         selected.push(passage);
     }
 
-    selected
+    (selected, excluded)
 }
 
 /// True when two candidate passages are near-duplicates by edit similarity, substring
@@ -659,35 +780,22 @@ pub(crate) fn is_near_duplicate(
 
 /// Token-set similarity in `[0.0, 1.0]` built on `rapidfuzz::distance::indel::distance`
 /// over our CJK-aware normalized token sets.
-fn token_set_ratio(q_tokens: &[String], doc_tokens: &HashSet<String>) -> f64 {
-    if q_tokens.is_empty() || doc_tokens.is_empty() {
+fn token_set_ratio(qa: &[&str], q_set: &HashSet<&str>, doc_tokens: &HashSet<String>) -> f64 {
+    if qa.is_empty() || doc_tokens.is_empty() {
         return 0.0;
     }
-    let mut qa: Vec<&str> = q_tokens.iter().map(String::as_str).collect();
-    qa.sort_unstable();
-    qa.dedup();
-    let mut db: Vec<&str> = doc_tokens.iter().map(String::as_str).collect();
-    db.sort_unstable();
-
-    let inter: Vec<&str> = qa
+    let (inter, diff_q): (Vec<_>, Vec<_>) =
+        qa.iter().copied().partition(|&t| doc_tokens.contains(t));
+    let mut diff_d: Vec<&str> = doc_tokens
         .iter()
-        .filter(|t| doc_tokens.contains(**t))
-        .copied()
+        .map(String::as_str)
+        .filter(|t| !q_set.contains(t))
         .collect();
-    if inter.len() == qa.len() {
-        return 1.0;
+    if diff_d.len() > 32 {
+        diff_d.select_nth_unstable(32);
+        diff_d.truncate(32);
     }
-    let diff_q: Vec<&str> = qa
-        .iter()
-        .filter(|t| !doc_tokens.contains(**t))
-        .copied()
-        .collect();
-    let diff_d: Vec<&str> = db
-        .iter()
-        .filter(|t| !qa.contains(t))
-        .take(32)
-        .copied()
-        .collect();
+    diff_d.sort_unstable();
     let sect = inter.join(" ");
     let s1 = if sect.is_empty() {
         diff_q.join(" ")
@@ -730,8 +838,13 @@ impl QueryIntent {
             "release",
             "released",
             "year",
+            "schedule",
             "何时",
             "什么时候",
+            "哪天",
+            "几号",
+            "几月",
+            "日程",
             "发布日期",
             "哪一年",
             "日期",
@@ -814,8 +927,9 @@ impl QueryIntent {
 
 static MD_IMG_RE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"!\[[^\]]*\]\([^)]*\)").expect("md img re"));
-static MD_LINK_RE: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"\[([^\]]+)\]\([^)]*\)").expect("md link re"));
+static MD_LINK_RE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"\[((?:[^\[\]]|\[[^\[\]]*\])+)\]\((?:[^()]|\([^()]*\))*\)").expect("md link re")
+});
 
 /// Clean Markdown noise and split into overlapping 1–3 sentence windows.
 pub fn extract_sentence_windows(raw: &str, is_full_page: bool) -> Vec<String> {
@@ -832,6 +946,7 @@ pub fn extract_sentence_windows(raw: &str, is_full_page: bool) -> Vec<String> {
 
     // Strip fenced code blocks and collect clean paragraphs.
     let mut paragraphs: Vec<String> = Vec::new();
+    let mut links = Vec::new();
     let mut in_fence = false;
     let mut cur = Vec::new();
 
@@ -855,6 +970,17 @@ pub fn extract_sentence_windows(raw: &str, is_full_page: bool) -> Vec<String> {
         if cleaned.is_empty() || is_boilerplate_line(&cleaned) {
             continue;
         }
+        // A whole link is often a navigation card for a different article.
+        // Keep these on index-only pages, behind the page's own prose.
+        if trimmed.starts_with('[')
+            && trimmed.ends_with(')')
+            && MD_LINK_RE
+                .find(trimmed)
+                .is_some_and(|link| link.len() == trimmed.len())
+        {
+            links.push(cleaned);
+            continue;
+        }
         // Headings and bullet points start fresh logical units.
         if trimmed.starts_with('#') || trimmed.starts_with("- ") || trimmed.starts_with("* ") {
             if !cur.is_empty() {
@@ -869,27 +995,28 @@ pub fn extract_sentence_windows(raw: &str, is_full_page: bool) -> Vec<String> {
     if !cur.is_empty() {
         paragraphs.push(cur.join(" "));
     }
-
-    let mut sentences: Vec<String> = Vec::new();
-    for para in paragraphs {
-        for s in split_sentences(&para) {
-            if s.chars().count() >= MIN_WINDOW_CHARS
-                || s.chars().any(is_cjk) && s.chars().count() >= 8
-            {
-                sentences.push(s);
-            }
-        }
-        if sentences.len() >= 180 {
-            break;
-        }
+    if paragraphs.is_empty() {
+        paragraphs = links;
     }
 
+    // Limit sentences inside long single-paragraph pages as well as between
+    // paragraphs. A page of short CJK sentences can otherwise create thousands
+    // of overlapping windows and dominate the whole ask deadline.
+    let sentences: Vec<String> = paragraphs
+        .iter()
+        .flat_map(|para| split_sentences(para))
+        .filter(|sentence| {
+            let len = sentence.chars().count();
+            len >= MIN_WINDOW_CHARS || (len >= 8 && sentence.chars().any(is_cjk))
+        })
+        .take(180)
+        .collect();
     if sentences.is_empty() {
-        let fallback = clean_markdown_line(raw);
-        if !fallback.is_empty() {
-            return vec![clip_window(&fallback)];
-        }
-        return Vec::new();
+        return if paragraphs.is_empty() {
+            Vec::new()
+        } else {
+            vec![clip_window(&paragraphs.join(" "))]
+        };
     }
 
     // Build sliding 1..=3 sentence windows capped around MAX_WINDOW_CHARS.
@@ -959,7 +1086,10 @@ pub(crate) fn unescape_markdown_punctuation(text: &str) -> String {
 fn clean_markdown_line(line: &str) -> String {
     let s1 = MD_IMG_RE.replace_all(line, "");
     let s2 = MD_LINK_RE.replace_all(&s1, "$1");
-    let unescaped = unescape_markdown_punctuation(&s2);
+    let mut unescaped = unescape_markdown_punctuation(&s2);
+    if unescaped.contains('&') {
+        unescaped = fsm_extract::html::decode_basic_entities(&unescaped);
+    }
     let stripped = unescaped
         .trim()
         .trim_start_matches('#')

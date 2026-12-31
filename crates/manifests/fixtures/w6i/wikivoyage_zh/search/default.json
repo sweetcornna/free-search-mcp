@@ -1,0 +1,33 @@
+{
+  "version": 1,
+  "source": "wikivoyage_zh",
+  "op": "search",
+  "recordedAt": "2026-12-31T09:21:48Z",
+  "exchanges": [
+    {
+      "request": {
+        "method": "GET",
+        "url": "https://zh.wikivoyage.org/w/api.php?action=query&list=search&srsearch=%E5%8C%97%E4%BA%AC&srlimit=2&format=json",
+        "headersSubset": {
+          "accept": "application/json"
+        },
+        "bodySha256": null
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "cache-control",
+            "private, must-revalidate, max-age=0"
+          ],
+          [
+            "content-type",
+            "application/json; charset=utf-8"
+          ]
+        ],
+        "bodyText": "{\"batchcomplete\":\"\",\"continue\":{\"sroffset\":2,\"continue\":\"-||\"},\"query\":{\"searchinfo\":{\"totalhits\":387},\"search\":[{\"ns\":0,\"title\":\"北京\",\"pageid\":1439,\"size\":95084,\"wordcount\":11553,\"snippet\":\"<span class=\\\"searchmatch\\\">北京</span>从此成为国际性都市，商业繁荣，市场兴盛。 元初，蒙古军对<span class=\\\"searchmatch\\\">北京</span>实施屠城，烧杀抢掠，使<span class=\\\"searchmatch\\\">北京</span>几近毁灭。元朝将<span class=\\\"searchmatch\\\">北京</span>城迁至现址，并命名为“大都”。1272年，<span class=\\\"searchmatch\\\">北京</span>成为元朝首都。1421年，<span class=\\\"searchmatch\\\">北京</span>成为明朝首都，明朝一改元态，<span class=\\\"searchmatch\\\">北京</span>城秩序井然，繁荣安乐。1644年，<span class=\\\"searchmatch\\\">北京</span>成为清朝首都。\",\"timestamp\":\"2026-11-02T11:57:12Z\"},{\"ns\":0,\"title\":\"北京/朝阳\",\"pageid\":1442,\"size\":68214,\"wordcount\":8049,\"snippet\":\"3万人，总量均位居北京市区县首位。 朝阳区是<span class=\\\"searchmatch\\\">北京</span>“城六区”之一，位于市中心东部，与西城、东城、丰台、海淀、大兴、通州、顺义、昌平区相邻。境内有多条河流，包括亮马河、通惠河、萧太后河、北小河、温榆河。 朝阳区是多数外国驻华大使馆所在地，主要分布在永安里、三里屯和亮马桥。<span class=\\\"searchmatch\\\">北京</span>中央商务区，也就是常说的CBD，也在朝阳区。<span class=\\\"searchmatch\\\">北京</span>\",\"timestamp\":\"2026-12-25T23:51:09Z\"}]}}",
+        "bodyB64": null
+      }
+    }
+  ]
+}

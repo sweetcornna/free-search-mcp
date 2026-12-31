@@ -1,0 +1,37 @@
+{
+  "version": 1,
+  "source": "kde_community_wiki",
+  "op": "search",
+  "recordedAt": "2026-12-31T09:23:58Z",
+  "exchanges": [
+    {
+      "request": {
+        "method": "GET",
+        "url": "https://community.kde.org/api.php?action=query&list=search&srsearch=Plasma&srlimit=2&format=json",
+        "headersSubset": {
+          "accept": "application/json"
+        },
+        "bodySha256": null
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "cache-control",
+            "private, must-revalidate, max-age=0"
+          ],
+          [
+            "cache-control",
+            "max-age=604800"
+          ],
+          [
+            "content-type",
+            "application/json; charset=utf-8"
+          ]
+        ],
+        "bodyText": "{\"batchcomplete\":\"\",\"continue\":{\"sroffset\":2,\"continue\":\"-||\"},\"query\":{\"searchinfo\":{\"totalhits\":388},\"search\":[{\"ns\":0,\"title\":\"Sprints/Plasma/2025/Topics/Automating plasma releases\",\"pageid\":23714,\"size\":32,\"wordcount\":6,\"snippet\":\"\",\"timestamp\":\"2025-04-22T14:52:44Z\"},{\"ns\":0,\"title\":\"Plasma/Plasma Media Center/Notes for PMC2\",\"pageid\":5185,\"size\":772,\"wordcount\":114,\"snippet\":\"* Standalone shell and <span class=\\\"searchmatch\\\">Plasma</span> shell package\\n\",\"timestamp\":\"2014-05-12T16:13:21Z\"}]}}",
+        "bodyB64": null
+      }
+    }
+  ]
+}

@@ -561,6 +561,93 @@ w5p = [
   "yale_news_rss",
 ]
 
+# Software registries, developer documentation, journals and research projects
+w6a = [
+  "arch_packages",
+  "crossref_journals",
+  "dart_sdk",
+  "flutter_sdk",
+  "go_packages",
+  "hf_spaces",
+  "hoogle",
+  "jetbrains_plugins",
+  "jsr",
+  "microsoft_learn",
+  "nodejs_releases",
+  "open_vsx",
+  "openaire_projects",
+  "packagist_search",
+  "pub_dev",
+  "python_releases",
+  "r_universe",
+  "rubygems_search",
+  "rust_releases",
+  "wordpress_plugins",
+]
+
+# Public records, geographic data and cultural collections
+w6b = [
+  "canada_geonames",
+  "cleveland_art",
+  "cma_weather",
+  "data_gouv_fr",
+  "data_gov_tw",
+  "hk_address",
+  "japan_search",
+  "nasa_images",
+  "taiwan_bills",
+  "un_digital_library",
+  "vam_collections",
+  "worldbank_projects",
+]
+
+# MediaWiki, Discourse, research repositories, open data portals and news
+w6i = [
+  "barcelona_open_data",
+  "berkeley_news_wp",
+  "brisbane_open_data",
+  "dans_ssh",
+  "dataverse_iit",
+  "dataverse_no",
+  "gentoo_wiki",
+  "godot_forum",
+  "gopher_forum",
+  "huggingface_forums",
+  "idfm_open_data",
+  "ile_de_france_data",
+  "jupyter_discourse",
+  "kanagawa_open_data",
+  "kde_community_wiki",
+  "kubernetes_discuss",
+  "mediawiki_docs",
+  "melbourne_open_data",
+  "nasa_science_wp",
+  "nixos_wiki",
+  "nvidia_blog_wp",
+  "nvidia_forums",
+  "posit_forum",
+  "pymc_discourse",
+  "queensland_open_data",
+  "south_australia_data",
+  "stan_forums",
+  "swift_forums",
+  "tidb_forum_cn",
+  "victoria_open_data",
+  "western_australia_data",
+  "wikibooks_zh",
+  "wikinews_zh",
+  "wikiquote_zh",
+  "wikisource_de",
+  "wikisource_es",
+  "wikisource_fr",
+  "wikisource_ja",
+  "wikisource_zh",
+  "wikiversity_zh",
+  "wikivoyage_zh",
+  "wiktionary_zh",
+  "zurich_open_data",
+]
+
 # M13 reserved entity IDs and required ops (dispatched by fsm-scholar-graph via SourcesApi)
 [m13_entities]
 orcid = ["search"]

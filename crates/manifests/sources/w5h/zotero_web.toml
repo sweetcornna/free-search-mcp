@@ -1,7 +1,7 @@
 id = "zotero_web"
 name = "Zotero Web API v3"
 summary = "Zotero cloud reference library search, single-item metadata, and collections for public or personal libraries (optional personal API key for private libraries)."
-aliases = ["zotero", "zotero api", "zotero library"]
+aliases = ["zotero", "zotero api", "zotero library", "Zotero reference manager"]
 home_url = "https://www.zotero.org/support/dev/web_api/v3/start"
 tier = 2
 scopes = ["academic"]

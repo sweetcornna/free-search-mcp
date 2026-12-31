@@ -1,22 +1,21 @@
-//! `rmcp 3.11` 2-tool MCP server (`search` and `exec`) with all mandatory I4 shims,
+//! `rmcp 3.11` MCP server (`search`, `exec`, and `ask`) with all mandatory I4 shims,
 //! scope routing, tool-call budget, progress keepalive, and `catch_unwind` boundary
 //! (`SPEC.md` §2, §3.3–§3.4).
 
 use crate::host::{DefaultHostServices, panic_detail};
 use base64::Engine as _;
-use fsm_core::text::{clip_chars, estimate_tokens, truncate_to_tokens};
 use fsm_core::{
     AskMode, AskOpts, AskResponse, CallCx, CatalogQuery, Config, Freshness, FsmError, HostServices,
     RenderKind, ScholarQuery, SearchRequest, Services,
 };
 use fsm_script::{
-    ExecOutcome, ExecValue, Limits, Renderer, ReplyOptions, ReplyPart, Sandbox, compose_reply,
-    escape_delimiters, exec_call_cx, new_exec_id, new_nonce,
+    ExecValue, Limits, Renderer, ReplyOptions, ReplyPart, Sandbox, compose_reply, exec_call_cx,
 };
 use fsm_surface::{
     RenderOpts, ToolDef, instructions, render, render_cache_hits, render_error, render_untagged,
 };
 use futures::FutureExt;
+use futures::future::{BoxFuture, Shared};
 use rmcp::model::{
     CacheScope, CallToolRequestParams, CallToolResponse, CallToolResult, ContentBlock,
     DiscoverResult, Icon, Implementation, JsonObject, ListToolsResult, MetaObject,
@@ -155,14 +154,26 @@ pub struct AskToolInput {
 
 /// `fsm_script::Renderer` adapter backed by `fsm_surface::render`.
 ///
-/// Passes a large token cap so `fsm_surface::render` produces complete Markdown
-/// and `fsm_script::compose_reply` owns final truncation + `exec:<id>` overflow storage.
+/// Let compose_reply detect overflow from the complete result, then distribute
+/// the remaining budget across sections once the footer and console are known.
 struct SurfaceRenderer;
 
 impl Renderer for SurfaceRenderer {
     fn render(&self, kind: RenderKind, value: &Value) -> Option<String> {
-        let opts = RenderOpts::default().with_max_tokens(1_000_000);
-        Some(render(kind, value, &opts))
+        Some(render(
+            kind,
+            value,
+            &RenderOpts::default().with_max_tokens(usize::MAX),
+        ))
+    }
+
+    fn render_result(&self, value: &ExecValue, max_tokens: usize) -> Option<String> {
+        let opts = RenderOpts::default().with_max_tokens(max_tokens);
+        match value {
+            ExecValue::Tagged { kind, value } => Some(render(*kind, value, &opts)),
+            ExecValue::Json(value) => render_untagged(value, &opts),
+            _ => None,
+        }
     }
 }
 
@@ -180,11 +191,9 @@ struct ReadyState {
     live_store: Option<Arc<fsm_store::SqliteStore>>,
 }
 
-type InitTaskHandle = tokio::task::JoinHandle<Result<Arc<ReadyState>, FsmError>>;
-
 struct LazyRuntime {
-    cell: tokio::sync::OnceCell<Arc<ReadyState>>,
-    init_task: tokio::sync::Mutex<Option<InitTaskHandle>>,
+    ready: Shared<BoxFuture<'static, Result<Arc<ReadyState>, FsmError>>>,
+    abort: tokio::task::AbortHandle,
 }
 
 #[derive(Clone)]
@@ -268,10 +277,17 @@ impl AppServer {
             }))
         });
 
-        let lazy = Arc::new(LazyRuntime {
-            cell: tokio::sync::OnceCell::new(),
-            init_task: tokio::sync::Mutex::new(Some(handle)),
-        });
+        // Keep the join future in the server. Cancelling a tool call drops only
+        // that caller's waiter, so later calls still see the same startup result.
+        let abort = handle.abort_handle();
+        let ready = async move {
+            handle.await.map_err(|e| {
+                FsmError::internal("startup", format!("startup task join error: {e}"))
+            })?
+        }
+        .boxed()
+        .shared();
+        let lazy = Arc::new(LazyRuntime { ready, abort });
         Self {
             cfg,
             runtime: AppRuntime::Lazy(lazy),
@@ -283,43 +299,21 @@ impl AppServer {
     }
 
     /// Await the assembled runtime state (instant when already built).
-    async fn ready(&self) -> Result<Arc<ReadyState>, FsmError> {
+    async fn ready(&self, cx: &CallCx) -> Result<Arc<ReadyState>, FsmError> {
         match &self.runtime {
             AppRuntime::Ready(st) => Ok(Arc::clone(st)),
-            AppRuntime::Lazy(lazy) => lazy
-                .cell
-                .get_or_try_init(|| async {
-                    let handle = lazy.init_task.lock().await.take().ok_or_else(|| {
-                        FsmError::internal("startup", "server runtime initialization failed")
-                    })?;
-                    handle.await.map_err(|e| {
-                        FsmError::internal("startup", format!("startup task join error: {e}"))
-                    })?
-                })
-                .await
-                .map(Arc::clone),
+            AppRuntime::Lazy(lazy) => cx.wait_for(lazy.ready.clone()).await?,
         }
     }
 
     /// Gracefully close the underlying SQLite store (or cancel in-flight background init on early exit).
     pub async fn shutdown(&self) {
         if let AppRuntime::Lazy(lazy) = &self.runtime {
-            if let Some(st) = lazy.cell.get() {
-                if let Some(store) = &st.live_store {
-                    let _ = store.close().await;
-                }
-                return;
-            }
-            if let Some(handle) = lazy.init_task.lock().await.take() {
-                if handle.is_finished() {
-                    if let Ok(Ok(st)) = handle.await
-                        && let Some(store) = &st.live_store
-                    {
-                        let _ = store.close().await;
-                    }
-                } else {
-                    handle.abort();
-                }
+            lazy.abort.abort();
+            if let Ok(st) = lazy.ready.clone().await
+                && let Some(store) = &st.live_store
+            {
+                let _ = store.close().await;
             }
         }
     }
@@ -331,30 +325,23 @@ impl AppServer {
         self
     }
 
-    pub fn services(&self) -> &Services {
+    fn initialized(&self) -> &ReadyState {
         match &self.runtime {
-            AppRuntime::Ready(st) => &st.services,
-            AppRuntime::Lazy(lazy) => {
-                &lazy
-                    .cell
-                    .get()
-                    .expect("AppServer::services() requires an initialized runtime")
-                    .services
-            }
+            AppRuntime::Ready(st) => st,
+            AppRuntime::Lazy(lazy) => lazy
+                .ready
+                .peek()
+                .and_then(|result| result.as_ref().ok())
+                .expect("AppServer requires an initialized runtime"),
         }
     }
 
+    pub fn services(&self) -> &Services {
+        &self.initialized().services
+    }
+
     pub fn host(&self) -> &Arc<dyn HostServices> {
-        match &self.runtime {
-            AppRuntime::Ready(st) => &st.host,
-            AppRuntime::Lazy(lazy) => {
-                &lazy
-                    .cell
-                    .get()
-                    .expect("AppServer::host() requires an initialized runtime")
-                    .host
-            }
-        }
+        &self.initialized().host
     }
 
     /// Resolve `session_id` per `SPEC.md` §3.4 (I13):
@@ -452,7 +439,7 @@ impl AppServer {
             return Err(FsmError::invalid("max_age_hours must be >= 0"));
         }
 
-        let state = self.ready().await?;
+        let state = self.ready(cx).await?;
         let services = &state.services;
 
         let default_limit = services.cfg.max_results_per_engine.clamp(1, 50);
@@ -475,14 +462,27 @@ impl AppServer {
             }
             // Zero-network local FTS5 cache search
             "cache" => {
-                let hits = services.store.cache_search(&query, limit).await?;
+                let hits = fsm_search::search_cache(
+                    services.store.as_ref(),
+                    &query,
+                    limit,
+                    input.domains.as_deref().unwrap_or_default(),
+                    input.freshness,
+                    input.max_age_hours,
+                    cx,
+                )
+                .await?;
                 Ok(render_cache_hits(&hits, &render_opts))
             }
             // Academic scopes route directly to ScholarApi unless explicit non-scholar sources are requested.
             id if id == "academic" || id.starts_with("academic.") => {
                 let explicit = input.sources.as_deref().unwrap_or(&[]);
-                let has_non_scholar = !explicit.is_empty()
-                    && explicit.iter().any(|s| !is_scholar_source(services, s));
+                // Unknown names and ambiguous aliases are diagnosed by the
+                // selected pool. Only a known non-academic source changes it.
+                let has_non_scholar = explicit.iter().any(|name| {
+                    matches!(services.registry.find_source(name), Ok(Some(src))
+                        if !src.decl().scopes.iter().any(|s| fsm_core::scopes::root(s) == "academic"))
+                });
                 if has_non_scholar {
                     run_web_search(services, query, &raw_scope, input, limit, cx, &render_opts)
                         .await
@@ -491,6 +491,10 @@ impl AppServer {
                     sq.subscope = id.strip_prefix("academic.").map(str::to_owned);
                     sq.sources = input.sources.filter(|v| !v.is_empty());
                     sq.limit = limit;
+                    sq.domains = input.domains;
+                    sq.freshness = input.freshness;
+                    sq.lang = input.lang;
+                    sq.max_age_hours = input.max_age_hours;
                     let works = services.scholar.search(sq, cx).await?;
                     let val = serde_json::to_value(works)
                         .map_err(|e| FsmError::internal("scholar_json", e.to_string()))?;
@@ -519,7 +523,7 @@ impl AppServer {
                 return Err(FsmError::invalid("max_tokens must be between 200 and 8000"));
             }
         };
-        let state = self.ready().await?;
+        let state = self.ready(cx).await?;
         let Some(ask_svc) = &state.services.ask else {
             return Err(FsmError::internal(
                 "ask_missing",
@@ -610,17 +614,16 @@ impl AppServer {
             ))]);
         }
 
-        let state = match self.ready().await {
+        let limits = Limits::from_config(&self.cfg, input.timeout_s.map(|t| t as u64));
+        let mut cx = exec_call_cx(session_id, &self.cfg, &limits);
+        cx.cancel = cancel;
+        let state = match self.ready(&cx).await {
             Ok(s) => s,
             Err(err) => {
                 tracing::error!(error = %err, "exec tool startup failed");
                 return CallToolResult::error(vec![ContentBlock::text(render_error(&err))]);
             }
         };
-
-        let limits = Limits::from_config(&state.services.cfg, input.timeout_s.map(|t| t as u64));
-        let mut cx = exec_call_cx(session_id, &state.services.cfg, &limits);
-        cx.cancel = cancel;
 
         // Wire notifications/progress keepalive every `keepalive_interval` (default 10 s)
         // plus forward explicit progress events when a client supplied a progressToken.
@@ -693,25 +696,6 @@ impl AppServer {
 
         let reply_opts = ReplyOptions::new(input.max_tokens.map(|m| m as usize), &cx.nonce);
 
-        // Render recognized untagged domain results (e.g. IntegrityReport, scholar entities,
-        // DocOutline, CompareItem[], DownloadResult, CatalogDetail, StructuredMeta, CacheHit[])
-        // as Markdown while preserving Guardrail 2 (no unknown fields dropped) and Guardrail 4
-        // (overflow saves raw JSON under `exec:<id>`).
-        if let Ok(ExecValue::Json(ref raw_val)) = outcome.result
-            && let Some(md) =
-                render_untagged(raw_val, &RenderOpts::default().with_max_tokens(1_000_000))
-        {
-            let text = compose_untagged_markdown_reply(
-                &outcome,
-                raw_val,
-                &md,
-                state.services.store.as_ref(),
-                &reply_opts,
-            )
-            .await;
-            return CallToolResult::success(vec![ContentBlock::text(text)]);
-        }
-
         let reply = compose_reply(
             &outcome,
             &SurfaceRenderer,
@@ -770,123 +754,6 @@ async fn run_web_search(
     Ok(render(RenderKind::SearchResponse, &val, render_opts))
 }
 
-fn is_scholar_source(services: &Services, id: &str) -> bool {
-    let low = id.trim().to_ascii_lowercase();
-    if let Some(src) = services.registry.get(&low) {
-        return src
-            .decl()
-            .scopes
-            .iter()
-            .any(|s| fsm_core::scopes::root(s) == "academic");
-    }
-    matches!(
-        low.as_str(),
-        "arxiv"
-            | "crossref"
-            | "openalex"
-            | "semanticscholar"
-            | "europepmc"
-            | "openaire"
-            | "doaj"
-            | "pubmed"
-            | "dblp"
-            | "zbmath"
-            | "datacite"
-            | "clinicaltrials"
-            | "core"
-            | "inspire"
-            | "openreview"
-            | "biorxiv"
-            | "medrxiv"
-            | "hal"
-            | "zenodo"
-    )
-}
-
-const EXEC_OVERFLOW_BYTES: usize = 2 << 20;
-const EXEC_OVERFLOW_TTL_S: u64 = 24 * 3600;
-
-/// Format an untagged domain Markdown reply with exact parity to `fsm_script::compose_reply`:
-/// nonced delimiters, token-budget truncation, raw-JSON `exec:<id>` overflow storage (Guardrail 4),
-/// and console capture section.
-async fn compose_untagged_markdown_reply(
-    outcome: &ExecOutcome,
-    raw_val: &Value,
-    markdown: &str,
-    store: &dyn fsm_core::StoreApi,
-    opts: &ReplyOptions,
-) -> String {
-    let nonce = if opts.nonce.is_empty() {
-        new_nonce()
-    } else {
-        opts.nonce.clone()
-    };
-    let console = format_exec_console(outcome, &nonce, opts.max_tokens / 2);
-    let full_budget = opts.max_tokens.saturating_sub(estimate_tokens(&console));
-    let escaped = escape_delimiters(markdown);
-
-    let mut text = if estimate_tokens(&escaped) <= full_budget {
-        escaped
-    } else {
-        let json_str = serde_json::to_string(raw_val).unwrap_or_default();
-        let raw_tokens = estimate_tokens(&json_str);
-        let key = format!("exec:{}", new_exec_id());
-        let (stored, partial, kept_bytes) = if json_str.len() <= EXEC_OVERFLOW_BYTES {
-            (raw_val.clone(), false, json_str.len())
-        } else {
-            let cut = clip_chars(&json_str, EXEC_OVERFLOW_BYTES / 4);
-            let len = cut.len();
-            (Value::String(cut.to_owned()), true, len)
-        };
-        let notice = match store.kv_put("", &key, &stored, EXEC_OVERFLOW_TTL_S).await {
-            Ok(()) if partial => format!(
-                "Full result saved [{nonce}]: cache.get(\"{key}\") returns the first {:.1} MiB of its JSON text as a string (partial; the whole result is {:.1} MiB), kept 24 h.",
-                kept_bytes as f64 / (1 << 20) as f64,
-                json_str.len() as f64 / (1 << 20) as f64
-            ),
-            Ok(()) => format!(
-                "Full result saved [{nonce}]: cache.get(\"{key}\") returns the raw JSON (~{raw_tokens} tokens), kept 24 h."
-            ),
-            Err(e) => {
-                let msg = escape_delimiters(clip_chars(&e.to_string(), 200));
-                format!(
-                    "Full result not saved [{nonce}]: {msg}. Return less, or cache.put() parts yourself."
-                )
-            }
-        };
-        let footer = format!("\n--- TRUNCATED [{nonce}] ---\n{notice}");
-        let body_budget = full_budget.saturating_sub(estimate_tokens(&footer));
-        let mut body = truncate_to_tokens(&escaped, body_budget).text;
-        body.push_str(&footer);
-        body
-    };
-    text.push_str(&console);
-    text
-}
-
-fn format_exec_console(outcome: &ExecOutcome, nonce: &str, max_tokens: usize) -> String {
-    if outcome.console.is_empty() && !outcome.console_truncated {
-        return String::new();
-    }
-    let header = format!("\n--- console [{nonce}] ---\n");
-    let mut body = escape_delimiters(&outcome.console.join("\n"));
-    if outcome.console_truncated {
-        if !body.is_empty() {
-            body.push('\n');
-        }
-        body.push_str("[console output cut at 2 KiB]");
-    }
-    let full = format!("{header}{body}");
-    if estimate_tokens(&full) <= max_tokens {
-        return full;
-    }
-    let body_budget = max_tokens.saturating_sub(estimate_tokens(&header));
-    if body_budget == 0 {
-        return String::new();
-    }
-    format!("{header}{}", truncate_to_tokens(&body, body_budget).text)
-}
-
 struct AbortHandleGuard(tokio::task::JoinHandle<()>);
 
 impl Drop for AbortHandleGuard {
@@ -897,7 +764,7 @@ impl Drop for AbortHandleGuard {
 
 impl ServerHandler for AppServer {
     fn get_info(&self) -> ServerConfig {
-        // SPEC §2.1: ONLY 2 tools; 0 prompts, 0 resources/templates, 0 completions.
+        // This server exposes only tools.
         ServerConfig::new(ServerCapabilities::builder().enable_tools().build())
             .with_server_info(server_implementation())
             .with_instructions(instructions())

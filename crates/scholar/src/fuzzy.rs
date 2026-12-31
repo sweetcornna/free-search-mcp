@@ -21,13 +21,8 @@ pub const TITLE_MIN: f64 = 85.0;
 pub fn default_process(s: &str) -> String {
     let mapped: String = s
         .chars()
-        .flat_map(|c| {
-            if c.is_alphanumeric() {
-                c.to_lowercase().collect::<Vec<_>>()
-            } else {
-                vec![' ']
-            }
-        })
+        .map(|c| if c.is_alphanumeric() { c } else { ' ' })
+        .flat_map(char::to_lowercase)
         .collect();
     mapped.trim().to_owned()
 }
@@ -56,7 +51,7 @@ pub fn ratio(a: &str, b: &str) -> f64 {
     100.0 * rapidfuzz::fuzz::ratio(a.chars(), b.chars())
 }
 
-fn sorted_tokens(s: &str) -> String {
+pub(crate) fn sorted_tokens(s: &str) -> String {
     let mut t: Vec<&str> = s.split_whitespace().collect();
     t.sort_unstable();
     t.join(" ")

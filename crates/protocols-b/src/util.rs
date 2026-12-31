@@ -5,7 +5,7 @@
 use encoding_rs::Encoding;
 use fsm_core::dates::normalize_date;
 use fsm_core::text::smart_truncate;
-use fsm_core::{FsmError, Hit, HttpBytes, HttpRequest, NetClient, NetCx, SrcCx, TransportProfile};
+use fsm_core::{FsmError, Hit, HttpBytes, HttpRequest, NetClient, SrcCx, TransportProfile};
 use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, utf8_percent_encode};
 use regex::{Regex, bytes::Regex as BytesRegex};
 use roxmltree::{Document, ParsingOptions};
@@ -151,7 +151,7 @@ pub(crate) async fn send_request(
     // N1: Leave `req.source_id` untouched so `fsm-net` keys rate-limit / Retry-After
     // buckets per target host instead of sharing one protocol-wide bucket across portals.
     let source_id = req.source_id.clone().unwrap_or_else(|| kind.to_owned());
-    let ncx = NetCx::new(cx.cancel.clone(), cx.timeout);
+    let ncx = cx.protocol_net_cx(cx.timeout);
     let resp = net.send(req, TransportProfile::Plain, &ncx).await?;
     if resp.status == 429 {
         let retry_after_s = resp.header("retry-after").and_then(parse_retry_after);
@@ -384,6 +384,18 @@ pub(crate) fn req_int(params: &Map<String, Value>, key: &str, min: i64) -> Resul
     }
 }
 
+/// Shared offset bound for CKAN, Socrata Discovery and OpenDataSoft.
+pub(crate) const MAX_CATALOG_OFFSET: i64 = 10_000;
+
+pub(crate) fn next_catalog_offset(
+    offset: Option<i64>,
+    returned: usize,
+    total: u64,
+) -> Option<String> {
+    let next = offset.unwrap_or(0) as u64 + returned as u64;
+    (returned > 0 && next < total && next <= MAX_CATALOG_OFFSET as u64).then(|| next.to_string())
+}
+
 /// Optional integer parameter enforcing strict `min..=max` bounds (M1).
 pub(crate) fn opt_int_range(
     params: &Map<String, Value>,
@@ -394,9 +406,12 @@ pub(crate) fn opt_int_range(
     match params.get(key) {
         None | Some(Value::Null) => Ok(None),
         Some(v) => {
-            let n = as_exact_i64(v).ok_or_else(|| {
-                FsmError::invalid(format!("parameter {key:?} must be an integer"))
-            })?;
+            // Permit the string returned by nextCursor for pagination parameters only.
+            let n = match (key, v) {
+                ("page" | "offset", Value::String(cursor)) => cursor.parse().ok(),
+                _ => as_exact_i64(v),
+            }
+            .ok_or_else(|| FsmError::invalid(format!("parameter {key:?} must be an integer")))?;
             if n < min || n > max {
                 return Err(FsmError::invalid(format!(
                     "parameter {key:?} must be in {min}..={max} (got {n})"

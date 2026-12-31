@@ -1,0 +1,50 @@
+{
+  "version": 1,
+  "source": "cma_weather",
+  "op": "search",
+  "recordedAt": "2026-12-31T09:37:22Z",
+  "exchanges": [
+    {
+      "request": {
+        "method": "GET",
+        "url": "https://weather.cma.cn/api/autocomplete?q=%E5%8C%97%E4%BA%AC",
+        "headersSubset": {
+          "accept": "application/json"
+        },
+        "bodySha256": null
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "content-type",
+            "application/json;charset=UTF-8"
+          ]
+        ],
+        "bodyText": "{\"msg\":\"success\",\"code\":0,\"data\":[\"54511|北京|Beijing|中国\",\"065344|波多诺伏|波多诺伏|贝宁\",\"57511|北碚|Beizuo|中国\",\"013586|斯科普里|斯科普里|北马其顿（原马其顿）\",\"K2214|江北|Jiangbei|中国\",\"54528|北辰|Beichen|中国\",\"57513|渝北|Yubei|中国\",\"58116|淮北|Huaibei|中国\",\"50853|北林|Beilin|中国\",\"58968|台北|Taibei|中国\"]}",
+        "bodyB64": null
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "url": "https://weather.cma.cn/api/weather/view?stationid=54511",
+        "headersSubset": {
+          "accept": "application/json"
+        },
+        "bodySha256": null
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "content-type",
+            "application/json;charset=UTF-8"
+          ]
+        ],
+        "bodyText": "{\"msg\":\"success\",\"code\":0,\"data\":{\"location\":{\"id\":\"54511\",\"name\":\"北京\",\"path\":\"中国, 北京, 北京\",\"longitude\":116.47,\"latitude\":39.81,\"timezone\":8},\"daily\":[{\"date\":\"2026/12/31\",\"high\":-3.0,\"dayText\":\"晴\",\"dayCode\":0,\"dayWindDirection\":\"北风\",\"dayWindScale\":\"3~4级\",\"low\":-12.0,\"nightText\":\"晴\",\"nightCode\":0,\"nightWindDirection\":\"北风\",\"nightWindScale\":\"微风\"},{\"date\":\"2027/01/01\",\"high\":0.0,\"dayText\":\"晴\",\"dayCode\":0,\"dayWindDirection\":\"西南风\",\"dayWindScale\":\"微风\",\"low\":-8.0,\"nightText\":\"多云\",\"nightCode\":1,\"nightWindDirection\":\"西风\",\"nightWindScale\":\"微风\"},{\"date\":\"2027/01/02\",\"high\":3.0,\"dayText\":\"多云\",\"dayCode\":1,\"dayWindDirection\":\"西南风\",\"dayWindScale\":\"微风\",\"low\":-5.0,\"nightText\":\"多云\",\"nightCode\":1,\"nightWindDirection\":\"北风\",\"nightWindScale\":\"微风\"},{\"date\":\"2027/01/03\",\"high\":4.0,\"dayText\":\"多云\",\"dayCode\":1,\"dayWindDirection\":\"西北风\",\"dayWindScale\":\"微风\",\"low\":-6.0,\"nightText\":\"晴\",\"nightCode\":0,\"nightWindDirection\":\"西北风\",\"nightWindScale\":\"微风\"},{\"date\":\"2027/01/04\",\"high\":2.0,\"dayText\":\"多云\",\"dayCode\":1,\"dayWindDirection\":\"西北风\",\"dayWindScale\":\"微风\",\"low\":-7.0,\"nightText\":\"多云\",\"nightCode\":1,\"nightWindDirection\":\"北风\",\"nightWindScale\":\"微风\"},{\"date\":\"2027/01/05\",\"high\":1.0,\"dayText\":\"阴\",\"dayCode\":2,\"dayWindDirection\":\"北风\",\"dayWindScale\":\"微风\",\"low\":-7.0,\"nightText\":\"多云\",\"nightCode\":1,\"nightWindDirection\":\"西北风\",\"nightWindScale\":\"微风\"},{\"date\":\"2027/01/06\",\"high\":0.0,\"dayText\":\"晴\",\"dayCode\":0,\"dayWindDirection\":\"西南风\",\"dayWindScale\":\"微风\",\"low\":-8.0,\"nightText\":\"晴\",\"nightCode\":0,\"nightWindDirection\":\"东风\",\"nightWindScale\":\"微风\"}],\"now\":{\"precipitation\":0.0,\"temperature\":-6.9,\"pressure\":1032.0,\"humidity\":16.0,\"windDirection\":\"西北风\",\"windDirectionDegree\":351.0,\"windSpeed\":5.1,\"windScale\":\"3级\",\"feelst\":-13.3},\"jieQi\":\"\",\"alarm\":[{\"id\":\"11000041600000_20261230164227\",\"title\":\"北京市森防办2026年12月30日16时36分发布森林火险蓝色预警\",\"signaltype\":\"森林火险\",\"signallevel\":\"蓝色\",\"effective\":\"2026/12/30 16:36\",\"eventType\":\"11B25\",\"severity\":\"BLUE\",\"type\":\"p0000004\"}],\"lastUpdate\":\"2026/12/31 17:25\"}}",
+        "bodyB64": null
+      }
+    }
+  ]
+}

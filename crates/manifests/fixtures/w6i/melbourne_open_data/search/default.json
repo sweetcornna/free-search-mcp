@@ -1,0 +1,33 @@
+{
+  "version": 1,
+  "source": "melbourne_open_data",
+  "op": "search",
+  "recordedAt": "2026-12-31T09:25:28Z",
+  "exchanges": [
+    {
+      "request": {
+        "method": "GET",
+        "url": "https://data.melbourne.vic.gov.au/api/explore/v2.1/catalog/datasets?where=search%28*%2C%22pedestrian%22%29&limit=2",
+        "headersSubset": {
+          "accept": "application/json"
+        },
+        "bodySha256": null
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "content-type",
+            "application/json; charset=utf-8"
+          ],
+          [
+            "cache-control",
+            "no-cache, no-store, max-age=0, must-revalidate"
+          ]
+        ],
+        "bodyText": "{\"total_count\":6,\"results\":[{\"dataset_id\":\"pedestrian-counting-system-monthly-counts-per-hour\",\"metas\":{\"default\":{\"title\":\"Pedestrian Counting System (counts per hour)\",\"description\":\"This dataset contains hourly pedestrian counts since 2009 from pedestrian sensor devices located across the city. The data is updated on a monthly basis and can be used to determine variations in pedestrian activity throughout the day.<br><p style=\\\"font-family: sans-serif;\\\">The sensor_id column can be used to merge the data with the <a href=\\\"https://data.melbourne.vic.gov.au/explore/dataset/pedestrian-counting-system-sensor-locations/information/\\\">Pedestrian Counting System - Sensor Locations</a> dataset which details the location, status and directional readings of sensors. Any changes to sensor locations are important to consider when analysing and interpreting pedestrian counts over time.<br></p>\",\"modified\":\"2024-08-14T23:00:00+00:00\",\"publisher\":\"data.melbourne.vic.gov.au\",\"records_count\":1635852}}},{\"dataset_id\":\"transport-activity-counts\",\"metas\":{\"default\":{\"title\":\"Transport Activity Counts\",\"description\":\"<p>This dataset contains the most recent 12 months of transport activity counts in 1-hour intervals from AIRS (Artificial Intelligence Road Survey) sensor devices located across the city. The data is updated hourly, with records older than 12 months progressively archived and removed from the dataset. Historical AIRS data is available via downloadable archive files provided in the Information tab.\\n</p>\",\"modified\":\"2026-11-30T16:00:50+00:00\",\"publisher\":null,\"records_count\":1236726}}}]}",
+        "bodyB64": null
+      }
+    }
+  ]
+}

@@ -1,0 +1,43 @@
+id = "jetbrains_plugins"
+name = "JetBrains Marketplace"
+summary = "Plugins for IntelliJ IDEA, PyCharm, WebStorm and other JetBrains IDEs with vendor, pricing model and popularity."
+aliases = ["idea plugins", "intellij plugins", "pycharm plugins", "plugins.jetbrains.com", "JetBrains 插件"]
+home_url = "https://plugins.jetbrains.com/"
+tier = 1
+scopes = ["code"]
+caps = ["search"]
+transport = "plain"
+pool_role = "scope_only"
+limits = { rps = 2.0, burst = 4, concurrency = 2, timeout_ms = 6000, cache_ttl_s = 21600, host_bucket = "plugins.jetbrains.com" }
+
+[op.search]
+summary = "Search JetBrains Marketplace for IDE plugins and vendor information."
+method = "GET"
+url = "https://plugins.jetbrains.com/api/searchPlugins"
+headers = { Accept = "application/json" }
+response = "json"
+returns = "records"
+probe = { params = { query = "rust", limit = 3 }, min_results = 2, fixture = "fixtures/w6a/jetbrains_plugins/search/default.json" }
+examples = ['source.call("jetbrains_plugins.search", { query: "rust", limit: 3 })']
+
+[op.search.params]
+query = { type = "string", required = true, to = "search", doc = "Plugin name or functionality" }
+limit = { type = "int", default = 10, min = 1, max = 24, to = "max", doc = "Maximum results to return" }
+offset = { type = "int", min = 0, doc = "Number of plugins to skip" }
+
+[op.search.map]
+items = '''.plugins[] | select(.name and (.link // "" | startswith("/plugin/"))) | {
+  id, xmlId, name,
+  vendor: .vendor.name,
+  pricingModel, downloads, rating,
+  description: (.preview // "" | strip_tags),
+  updated: (.cdate | parse_date),
+  url: ("https://plugins.jetbrains.com" + .link)
+}'''
+hit = '''{
+  title: .name,
+  url,
+  snippet: ([.vendor, .pricingModel, .description] | map(select(. != null and . != "")) | join(" · "))[0:280],
+  date: .updated,
+  dateSource: "api"
+}'''

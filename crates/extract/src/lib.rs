@@ -17,6 +17,7 @@ use fsm_core::{
     HttpResponse, PageResult, RawRequestOpts, ResearchBrief, ResearchOpts, SearchApi, SourceDeps,
     StructuredMeta,
 };
+use fsm_search::cache::CacheWrites;
 use std::sync::Arc;
 
 /// Default per-host rate limit for `web.request` (`SPEC.md` §3.4 guardrail 4): 2 req/s/host.
@@ -31,6 +32,7 @@ pub struct FetchService {
     gnews: gnews::GnewsResolver,
     raw_limiter: request::HostRateLimiter,
     fetch_limiter: Option<request::HostRateLimiter>,
+    page_writes: CacheWrites,
 }
 
 impl FetchService {
@@ -51,6 +53,7 @@ impl FetchService {
             gnews: gnews::GnewsResolver::new(),
             raw_limiter: request::HostRateLimiter::new(RAW_REQUEST_RPS, RAW_REQUEST_BURST),
             fetch_limiter,
+            page_writes: CacheWrites::default(),
         }
     }
 
@@ -68,16 +71,7 @@ impl FetchApi for FetchService {
         opts: FetchOpts,
         cx: &CallCx,
     ) -> Result<FetchOutcome, FsmError> {
-        fetch::fetch_page(
-            url,
-            opts,
-            &self.deps,
-            &self.docs,
-            &self.gnews,
-            self.fetch_limiter.as_ref(),
-            cx,
-        )
-        .await
+        fetch::fetch_page(self, url, opts, cx).await
     }
 
     async fn fetch_batch(
@@ -87,17 +81,7 @@ impl FetchApi for FetchService {
         max_concurrency: u8,
         cx: &CallCx,
     ) -> Result<Vec<PageResult>, FsmError> {
-        fetch::fetch_batch_pages(
-            urls,
-            opts,
-            max_concurrency,
-            &self.deps,
-            &self.docs,
-            &self.gnews,
-            self.fetch_limiter.as_ref(),
-            cx,
-        )
-        .await
+        fetch::fetch_batch_pages(self, urls, opts, max_concurrency, cx).await
     }
 
     async fn request(&self, opts: RawRequestOpts, cx: &CallCx) -> Result<HttpResponse, FsmError> {
@@ -114,17 +98,7 @@ impl FetchApi for FetchService {
         opts: ResearchOpts,
         cx: &CallCx,
     ) -> Result<ResearchBrief, FsmError> {
-        research::run_research(
-            query,
-            opts,
-            &self.deps,
-            &self.docs,
-            &self.search,
-            &self.gnews,
-            self.fetch_limiter.as_ref(),
-            cx,
-        )
-        .await
+        research::run_research(self, query, opts, cx).await
     }
 
     async fn compare(
@@ -133,16 +107,7 @@ impl FetchApi for FetchService {
         urls: Vec<String>,
         cx: &CallCx,
     ) -> Result<Vec<CompareItem>, FsmError> {
-        compare::compare_urls(
-            query,
-            urls,
-            &self.deps,
-            &self.docs,
-            &self.gnews,
-            self.fetch_limiter.as_ref(),
-            cx,
-        )
-        .await
+        compare::compare_urls(self, query, urls, cx).await
     }
 
     async fn download(&self, url: &str, cx: &CallCx) -> Result<DownloadResult, FsmError> {

@@ -4,10 +4,11 @@
 
 use fsm_core::manifest::ManifestDecl;
 use jaq_core::box_iter::box_once;
-use jaq_core::load::{Arena, File, Loader};
+use jaq_core::load::{Arena, File, Loader, parse::Def};
 use jaq_core::native::{Fun, run, v};
-use jaq_core::{Compiler, Cv, DataT, ValXs, data};
+use jaq_core::{Compiler, Cv, DataT, Filter, ValXs, data};
 use jaq_json::Val;
+use std::sync::LazyLock;
 
 /// Global variables injected into every manifest `jaq` expression.
 pub const JAQ_GLOBAL_VARS: [&str; 2] = ["$p", "$cfg"];
@@ -52,14 +53,44 @@ const BLOCKED_STD_FUNS: &[&str] = &[
 
 const BLOCKED_STD_DEFS: &[&str] = &["halt", "halt_error", "stderr", "debug"];
 
-/// Compile a single `jaq` filter against the manifest prelude and global variables (`$p`, `$cfg`).
-///
-/// Returns `Err(description)` on lex, parse, or undefined-symbol errors.
-pub fn check_jaq_expr(expr: &str) -> Result<(), String> {
-    let defs = jaq_core::defs()
+const BLOCKED_USER_CORE_DEFS: &[&str] = &[
+    "while",
+    "until",
+    "repeat",
+    "recurse",
+    "walk",
+    "combinations",
+    "paths",
+];
+
+type JaqData = data::JustLut<Val>;
+
+// Parsing the same standard library for every expression dominates the
+// first call of multi-stage operations. Loader needs its own copy of the AST.
+static DEFINITIONS: LazyLock<Vec<Def>> = LazyLock::new(|| {
+    jaq_core::defs()
         .chain(jaq_std::defs().filter(|d| !BLOCKED_STD_DEFS.contains(&d.name)))
-        .chain(jaq_json::defs());
-    let funs = prelude_stub_funs::<data::JustLut<Val>>()
+        .chain(jaq_json::defs())
+        .collect()
+});
+
+fn allowed_user_def(d: &Def) -> bool {
+    // The loader resolves even unused definitions. Zero-argument flatten
+    // references recurse, while flatten(depth) is self-contained.
+    !(BLOCKED_USER_CORE_DEFS.contains(&d.name) || (d.name == "flatten" && d.args.is_empty()))
+}
+
+/// Use the same library and globals for build checks, overrides and execution.
+pub fn compile_with_prelude(
+    expr: &str,
+    restrict_user: bool,
+    prelude: impl Iterator<Item = Fun<JaqData>>,
+) -> Result<Filter<JaqData>, String> {
+    let defs = DEFINITIONS
+        .iter()
+        .filter(|d| !restrict_user || allowed_user_def(d))
+        .cloned();
+    let funs = prelude
         .chain(jaq_core::funs())
         .chain(jaq_std::funs().filter(|(name, _, _)| !BLOCKED_STD_FUNS.contains(name)))
         .chain(jaq_json::funs());
@@ -72,19 +103,34 @@ pub fn check_jaq_expr(expr: &str) -> Result<(), String> {
     };
     let modules = loader
         .load(&arena, program)
-        .map_err(|errs| format_load_errors(&errs))?;
+        .map_err(|errs| format!("jaq syntax error: {}", format_load_errors(&errs)))?;
 
     Compiler::default()
         .with_global_vars(JAQ_GLOBAL_VARS)
         .with_funs(funs)
         .compile(modules)
-        .map(|_| ())
-        .map_err(|errs| format_compile_errors(&errs))
+        .map_err(|errs| format!("jaq compile error: {}", format_compile_errors(&errs)))
 }
 
-/// Collect every `(location, resolved_expr)` `jaq` filter in a manifest and verify
-/// that every single one parses and compiles cleanly.
+/// Check a built-in filter with the manifest prelude and globals.
+pub fn check_jaq_expr(expr: &str) -> Result<(), String> {
+    compile_with_prelude(expr, false, prelude_stub_funs()).map(|_| ())
+}
+
+pub(crate) fn check_user_expr(expr: &str) -> Result<(), String> {
+    compile_with_prelude(expr, true, prelude_stub_funs()).map(|_| ())
+}
+
+/// Verify every expression in a built-in manifest.
 pub fn check_manifest_jaq(manifest: &ManifestDecl) -> Vec<String> {
+    check_expressions(manifest, check_jaq_expr)
+}
+
+/// Resolve references and give each validation error its full operation path.
+pub fn check_expressions(
+    manifest: &ManifestDecl,
+    mut validate: impl FnMut(&str) -> Result<(), String>,
+) -> Vec<String> {
     let mut problems = Vec::new();
     for (op_name, op) in manifest.op.iter() {
         let mut check = |label: String, expr: &str| {
@@ -95,7 +141,7 @@ pub fn check_manifest_jaq(manifest: &ManifestDecl) -> Vec<String> {
                     return;
                 }
             };
-            if let Err(e) = check_jaq_expr(resolved) {
+            if let Err(e) = validate(resolved) {
                 problems.push(format!("{label}: {e}"));
             }
         };

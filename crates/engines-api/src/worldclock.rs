@@ -18,10 +18,35 @@ use std::sync::LazyLock;
 
 static TIME_ASK_RE: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(
-        r"(?i)\b(what time|current time|local time|time now|time zone|timezone|utc offset|what(?:'s| is) the (?:date|time)|today'?s date|what day is it)\b|几点|现在时间|当地时间|北京时间|时区|时差|今天几号|今天是|现在是|什么时候",
+        r"(?ix)
+          \b(?:current\s+time|local\s+time|time\s+now|time\s*zone|utc\s+offset|
+                today['’]?s\s+date|what\s+day\s+is\s+it|what\s+time|
+                what(?:['’]s|\s+is)\s+the\s+(?:date|time))\b
+        | (?:现在|当前|当地|本地|北京)时间|时区|时差
+        | 几点|现在(?:是)?什么时候
+        | 今天(?:是)?(?:几月几号|几号|星期几|周几|哪一天)",
     )
     .expect("regex")
 });
+
+// After masking named zones, only a standalone clock/calendar question
+// should remain. A meeting, launch or other event needs a schedule lookup.
+static CLOCK_CONTEXT: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(
+        r"(?ix)^(?:[\s[:punct:]、。，！？：；（）]
+        | \b(?:what(?:['’]s)?|is|it|the|date|day|time|zone|timezone|offset|local|
+               current|right|now|today(?:['’]?s)?|in|of|at|for|and|or|between|to|vs|
+               please|tell|me|can|you)\b
+        | 现在|当前|当地|本地|时间|时区|时差|今天|几点|几月|几号|星期几|周几|哪一天|
+          什么时候|请问|请|告诉我|查一下|一下|分别|多少|小时|钟|的|是|和|与|跟|在|都|各|了|呢|吗
+        )*$",
+    )
+    .expect("clock context regex")
+});
+
+pub(crate) fn clock_question(query: &str) -> bool {
+    TIME_ASK_RE.is_match(query) && CLOCK_CONTEXT.is_match(&zones_and_context(query, 0).1)
+}
 
 static IANA_RE: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(
@@ -401,22 +426,30 @@ fn find_ascii_bounded(haystack: &str, needle: &str) -> Option<usize> {
 
 /// Extract up to `limit` `(iana_zone, display_name)` pairs named in `query`, in query order.
 pub fn zones_in(query: &str, limit: usize) -> Vec<(String, String)> {
+    zones_and_context(query, limit).0
+}
+
+fn zones_and_context(query: &str, limit: usize) -> (Vec<(String, String)>, String) {
     let mut hits: Vec<(usize, (String, String))> = Vec::new();
     let mut taken: HashSet<String> = HashSet::new();
 
+    // Mask IANA spans before searching for aliases. Australia/Perth should
+    // produce Perth alone, even though "Australia" is an alias for Sydney.
+    let mut masked = query.to_owned();
     for cap in IANA_RE.captures_iter(query) {
         let m = cap.get(1).expect("group 1");
         let zone = m.as_str();
         if TimeZone::get(zone).is_err() {
             continue;
         }
+        masked.replace_range(m.range(), &" ".repeat(m.len()));
         if taken.insert(zone.to_owned()) {
             let display = zone.rsplit('/').next().unwrap_or(zone).replace('_', " ");
             hits.push((m.start(), (zone.to_owned(), display)));
         }
     }
 
-    let mut lowered = query.to_lowercase();
+    let mut lowered = masked.to_lowercase();
     for (key, ascii) in &TABLE.keys_by_len_desc {
         let found = if *ascii {
             find_ascii_bounded(&lowered, key)
@@ -427,22 +460,16 @@ pub fn zones_in(query: &str, limit: usize) -> Vec<(String, String)> {
             continue;
         };
         let &(zone, name) = &TABLE.by_key[key];
-        if !taken.insert(zone.to_owned()) {
-            continue;
+        if taken.insert(zone.to_owned()) {
+            hits.push((at, (zone.to_owned(), name.to_owned())));
         }
-        hits.push((at, (zone.to_owned(), name.to_owned())));
         // Mask the matched byte span with ASCII spaces of equal byte length so indices stay stable.
-        let mut masked = String::with_capacity(lowered.len());
-        masked.push_str(&lowered[..at]);
-        for _ in 0..key.len() {
-            masked.push(' ');
-        }
-        masked.push_str(&lowered[at + key.len()..]);
-        lowered = masked;
+        lowered.replace_range(at..at + key.len(), &" ".repeat(key.len()));
     }
 
     hits.sort_by_key(|(pos, _)| *pos);
-    hits.into_iter().map(|(_, pair)| pair).take(limit).collect()
+    let zones = hits.into_iter().map(|(_, pair)| pair).take(limit).collect();
+    (zones, lowered)
 }
 
 fn format_utc_offset(secs: i32) -> String {
@@ -636,11 +663,7 @@ impl Source for WorldClockEngine {
     }
 
     fn claims(&self, query: &str, _lang: Option<&str>) -> f32 {
-        if TIME_ASK_RE.is_match(query) {
-            1.0
-        } else {
-            0.0
-        }
+        if clock_question(query) { 1.0 } else { 0.0 }
     }
 
     async fn call(&self, op: &str, params: Value, cx: &SrcCx) -> Result<SrcOutput, FsmError> {

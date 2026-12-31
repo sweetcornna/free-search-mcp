@@ -251,12 +251,7 @@ pub fn canonical_url(url: &str) -> String {
     u.to_owned()
 }
 
-fn finish(mut w: ScholarlyWork) -> Option<ScholarlyWork> {
-    w.title = w.title.trim().to_owned();
-    if w.title.is_empty() {
-        return None;
-    }
-    normalize_work_ids(&mut w.ids);
+pub(crate) fn fill_url(w: &mut ScholarlyWork) {
     if w.url.is_empty() {
         if let Some(d) = &w.ids.doi {
             w.url = doi_url(d);
@@ -264,6 +259,15 @@ fn finish(mut w: ScholarlyWork) -> Option<ScholarlyWork> {
             w.url = format!("https://arxiv.org/abs/{a}");
         }
     }
+}
+
+fn finish(mut w: ScholarlyWork) -> Option<ScholarlyWork> {
+    w.title = w.title.trim().to_owned();
+    if w.title.is_empty() {
+        return None;
+    }
+    normalize_work_ids(&mut w.ids);
+    fill_url(&mut w);
     w.url = canonical_url(&w.url);
     Some(w)
 }

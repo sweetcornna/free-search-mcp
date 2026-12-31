@@ -1,6 +1,7 @@
 //! Shared HTTP, parameter parsing, and `Hit` construction helpers for
 //! `fsm-engines-claims`.
 
+use crate::facts::package_matches;
 use encoding_rs::Encoding;
 use fsm_core::fixture::canonical_json;
 use fsm_core::{
@@ -8,6 +9,7 @@ use fsm_core::{
     PoolRole, ProbeSpec, ReturnKind, SourceDecl, SourceDeps, SourceLimits, SrcCx, SrcOutput,
     TransportProfile,
 };
+use futures::future::join_all;
 use serde_json::Value;
 use std::time::Duration;
 use tokio::time::Instant;
@@ -127,6 +129,62 @@ pub(crate) fn make_hit(
 /// Wrap hits into `SrcOutput::Hits`.
 pub(crate) fn hits_output(hits: Vec<Hit>) -> SrcOutput {
     SrcOutput::Hits(hits)
+}
+
+/// A registry's full-text search for "react vue" can miss both packages.
+/// Keep one exact result per comparison term, in query order, while retaining
+/// the ordinary ranked list for a single free-form search.
+pub(crate) async fn package_search<Fut>(
+    source: &str,
+    names: Vec<String>,
+    limit: usize,
+    fetch: impl Fn(&str) -> Fut,
+    map: impl Fn(&Value) -> Vec<Hit>,
+) -> Result<SrcOutput, FsmError>
+where
+    Fut: Future<Output = Result<Option<Value>, FsmError>>,
+{
+    if let [name] = names.as_slice() {
+        let mut hits = fetch(name).await?.as_ref().map(map).unwrap_or_default();
+        hits.truncate(limit);
+        return Ok(hits_output(hits));
+    }
+    let mut unique: Vec<String> = Vec::with_capacity(names.len());
+    for name in names {
+        if !unique
+            .iter()
+            .any(|other| package_matches(source, other, &name))
+        {
+            unique.push(name);
+        }
+    }
+    let replies = join_all(unique.iter().map(|name| fetch(name))).await;
+    let mut hits = Vec::new();
+    let mut first_err = None;
+    for (name, reply) in unique.iter().zip(replies) {
+        match reply {
+            Ok(Some(payload)) => {
+                hits.extend(map(&payload).into_iter().find(|hit| {
+                    hit.title
+                        .split_whitespace()
+                        .next()
+                        .is_some_and(|package| package_matches(source, package, name))
+                }));
+            }
+            Ok(None) => {}
+            Err(e) if is_fatal_fanout_error(&e) => return Err(e),
+            Err(e) => {
+                first_err.get_or_insert(e);
+            }
+        }
+    }
+    if hits.is_empty()
+        && let Some(e) = first_err
+    {
+        return Err(e);
+    }
+    hits.truncate(limit);
+    Ok(hits_output(hits))
 }
 
 /// Shared deadline budget across all sequential/parallel HTTP requests of one `Source::call`.

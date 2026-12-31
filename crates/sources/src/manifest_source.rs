@@ -1,9 +1,12 @@
 //! Declarative manifest interpreter (`ManifestSource`: `Source` impl with lazy
-//! per-source `jaq` compilation and memoization per S14, full A1 §A–§C support).
+//! per-operation `jaq` compilation and memoization, full A1 §A–§C support).
 
 use crate::csv_parse::csv_to_json;
 use crate::html::extract_html;
-use crate::jaq_rt::{CompiledFilter, MAX_JAQ_STREAM_ITEMS, compile_filter, compile_user_filter};
+use crate::jaq_rt::{
+    CompiledFilter, MAX_JAQ_STREAM_ITEMS, compile_filter, compile_user_filter, json_to_val,
+    val_to_json,
+};
 use crate::oauth2::OAuth2TokenCache;
 use crate::xml::xml_to_json;
 use fsm_core::fixture::canonical_json;
@@ -16,10 +19,13 @@ use fsm_core::{
     Availability, Config, Freshness, FsmError, Hit, HitKind, HttpBytes, HttpMethod, HttpRequest,
     NetCx, ParamType, ReturnKind, ScholarlyWork, Source, SourceDecl, SourceDeps, SrcCx, SrcOutput,
 };
+use jaq_core::Vars;
+use jaq_json::Val;
 use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, utf8_percent_encode};
 use regex::Regex;
 use serde_json::{Map, Value, json};
-use std::collections::{BTreeMap, HashMap};
+use std::borrow::Cow;
+use std::collections::BTreeMap;
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 use url::{Url, form_urlencoded};
@@ -87,10 +93,6 @@ struct CompiledOp {
     map: Option<CompiledMap>,
 }
 
-struct CompiledManifest {
-    ops: HashMap<String, CompiledOp>,
-}
-
 struct CompiledClaims {
     patterns: Vec<Regex>,
     /// Word-boundary regexes for ASCII keywords (prevents substring false positives
@@ -150,13 +152,14 @@ impl CompiledClaims {
 
 /// Declarative TOML + `jaq` [`Source`] implementation with lazy filter compilation (S14).
 pub struct ManifestSource {
-    manifest: Arc<ManifestDecl>,
+    manifest: Cow<'static, ManifestDecl>,
     decl: SourceDecl,
     deps: SourceDeps,
     oauth: Arc<OAuth2TokenCache>,
     claims: Option<CompiledClaims>,
     is_user_override: bool,
-    compiled: OnceLock<Result<CompiledManifest, String>>,
+    // Same ordering as manifest.op. Only operations actually called allocate filters.
+    compiled: Vec<OnceLock<Result<Box<CompiledOp>, String>>>,
 }
 
 impl std::fmt::Debug for ManifestSource {
@@ -170,7 +173,15 @@ impl std::fmt::Debug for ManifestSource {
 impl ManifestSource {
     /// Construct a manifest source without compiling any `jaq` filters yet (S14).
     pub fn new(manifest: ManifestDecl, deps: SourceDeps, oauth: Arc<OAuth2TokenCache>) -> Self {
-        Self::new_inner(manifest, deps, oauth, false)
+        Self::new_inner(Cow::Owned(manifest), deps, oauth, false)
+    }
+
+    pub(crate) fn embedded(
+        manifest: &'static ManifestDecl,
+        deps: SourceDeps,
+        oauth: Arc<OAuth2TokenCache>,
+    ) -> Self {
+        Self::new_inner(Cow::Borrowed(manifest), deps, oauth, false)
     }
 
     /// Construct a user-override manifest source (`sources.d/*.toml`) that enforces
@@ -180,11 +191,11 @@ impl ManifestSource {
         deps: SourceDeps,
         oauth: Arc<OAuth2TokenCache>,
     ) -> Self {
-        Self::new_inner(manifest, deps, oauth, true)
+        Self::new_inner(Cow::Owned(manifest), deps, oauth, true)
     }
 
     fn new_inner(
-        manifest: ManifestDecl,
+        manifest: Cow<'static, ManifestDecl>,
         deps: SourceDeps,
         oauth: Arc<OAuth2TokenCache>,
         is_user_override: bool,
@@ -192,28 +203,19 @@ impl ManifestSource {
         let decl = manifest.to_source_decl();
         let claims = manifest.claims.as_ref().map(CompiledClaims::from_manifest);
         Self {
-            manifest: Arc::new(manifest),
+            compiled: manifest.op.iter().map(|_| OnceLock::new()).collect(),
+            manifest,
             decl,
             deps,
             oauth,
             claims,
             is_user_override,
-            compiled: OnceLock::new(),
         }
     }
 
     /// Access the underlying declarative manifest.
     pub fn manifest(&self) -> &ManifestDecl {
         &self.manifest
-    }
-
-    /// Lazily compile and memoize all `jaq` filters for this source (S14).
-    fn compiled(&self) -> Result<&CompiledManifest, FsmError> {
-        let res = self
-            .compiled
-            .get_or_init(|| compile_manifest(&self.manifest, self.is_user_override));
-        res.as_ref()
-            .map_err(|e| FsmError::invalid(format!("manifest {:?}: {e}", self.manifest.id)))
     }
 
     fn effective_op_auth(&self, op: &OpSpec) -> EffectiveAuth {
@@ -437,7 +439,8 @@ impl ManifestSource {
                 .deps
                 .net
                 .send(req, self.manifest.transport.profile(), ncx)
-                .await?;
+                .await
+                .inspect_err(|e| record_transport_limit(cx, e))?;
 
             // M6: single OAuth2 401 CAS-evict + retry on pre.auth == inherit.
             if resp.status == 401
@@ -462,6 +465,7 @@ impl ManifestSource {
         }
 
         if resp.status == 429 {
+            let _ = cx.upstream_rate_limit.set(true);
             return Err(FsmError::RateLimited {
                 source_id: self.manifest.id.clone(),
                 retry_after_s: parse_retry_after(&resp),
@@ -612,6 +616,7 @@ impl ManifestSource {
                             last_err = Some(e);
                             continue;
                         }
+                        record_transport_limit(cx, &e);
                         return Err(e);
                     }
                 }
@@ -915,20 +920,27 @@ impl Source for ManifestSource {
     }
 
     async fn call(&self, op_name: &str, params: Value, cx: &SrcCx) -> Result<SrcOutput, FsmError> {
-        let op = self.manifest.op.get(op_name).ok_or_else(|| {
-            FsmError::invalid(format!(
-                "source {:?} has no op {:?}",
-                self.manifest.id, op_name
-            ))
-        })?;
-        let compiled = self.compiled()?;
-        let comp_op = compiled.ops.get(op_name).ok_or_else(|| {
-            FsmError::internal("manifest_compile", format!("missing compiled op {op_name}"))
-        })?;
-
+        let ((_, op), compiled) = self
+            .manifest
+            .op
+            .iter()
+            .zip(&self.compiled)
+            .find(|((name, _), _)| *name == op_name)
+            .ok_or_else(|| {
+                FsmError::invalid(format!(
+                    "source {:?} has no op {:?}",
+                    self.manifest.id, op_name
+                ))
+            })?;
         // 1. Validate & default params.
         let mut resolved_params =
             validate_and_default_params(&self.manifest.id, op_name, op, &params)?;
+        let comp_op = compiled
+            .get_or_init(|| {
+                compile_op(&self.manifest, op_name, op, self.is_user_override).map(Box::new)
+            })
+            .as_deref()
+            .map_err(|e| FsmError::invalid(format!("manifest {:?}: {e}", self.manifest.id)))?;
 
         // Build $cfg object (A1 §G.4.3: contact_email, lang, region, freshness).
         let cfg_val = json!({
@@ -944,21 +956,15 @@ impl Source for ManifestSource {
             Duration::from_millis(self.manifest.limits.timeout_ms.max(1000))
         };
         let mut ncx = NetCx::new(cx.cancel.clone(), timeout);
-        ncx.host_bucket = Some(
-            self.manifest
-                .limits
-                .host_bucket
-                .clone()
-                .unwrap_or_else(|| self.manifest.id.clone()),
-        );
+        ncx.host_bucket = Some(self.decl.rate_bucket().to_owned());
         ncx.rps = Some(self.manifest.limits.rps);
 
         // 2. Resolve auth credentials.
         let (mut cred, used_oauth2) = self.resolve_credential(op, cx, &ncx).await?;
 
         // 3. Optional pre-flight step (A1 §B.2).
-        let p_val_initial = Value::Object(resolved_params.clone());
         let pre_bound = if let (Some(pre), Some(comp_pre)) = (op.pre.first(), &comp_op.pre) {
+            let p_val_initial = Value::Object(resolved_params.clone());
             let (outcome, updated_cred) = self
                 .execute_pre(
                     op_name,
@@ -1027,16 +1033,12 @@ impl Source for ManifestSource {
         let mut final_next_cursor: Option<String> = None;
         let mut next_link_url: Option<String> = None;
         let mut seen_cursors: Vec<String> = Vec::new();
-        let mut fetched_multi_page = false;
 
         // Track numeric page / offset cursor across iterations when PaginateStyle is Page or Offset.
         let mut cur_page_num: Option<u64> = None;
         let mut cur_offset_num: Option<u64> = None;
 
         for page_idx in 0..max_pages {
-            if page_idx > 0 {
-                fetched_multi_page = true;
-            }
             let can_return_partial = page_idx > 0
                 && !cx.cancel.is_cancelled()
                 && (!all_hits.is_empty() || !all_works.is_empty() || !all_records.is_empty());
@@ -1090,6 +1092,7 @@ impl Source for ManifestSource {
             }
 
             if resp.status == 429 {
+                let _ = cx.upstream_rate_limit.set(true);
                 let err = FsmError::RateLimited {
                     source_id: self.manifest.id.clone(),
                     retry_after_s: parse_retry_after(&resp),
@@ -1145,10 +1148,18 @@ impl Source for ManifestSource {
                 }
             };
 
+            // Convert the response and parameters once per page, including when
+            // error, total, next_cursor and both record/hit projections are set.
+            let vars = Vars::new([json_to_val(&p_val), json_to_val(&cfg_val)]);
+            let root = if comp_op.map.is_some() {
+                json_to_val(&root_val)
+            } else {
+                Val::Null
+            };
             // A1 §B.1 #1: evaluate map.error BEFORE map.items, even on 4xx/5xx when JSON/XML parsed.
             if let Some(comp_map) = &comp_op.map
                 && let Some(err_f) = &comp_map.error
-                && let Some(err_val) = err_f.eval_one(&root_val, &p_val, &cfg_val)?
+                && let Some(err_val) = err_f.first(&root, &vars)?
             {
                 let msg = match &err_val {
                     Value::Null => None,
@@ -1194,17 +1205,20 @@ impl Source for ManifestSource {
             // Text / Raw / HTML-without-map short paths (single-page).
             match op.returns {
                 ReturnKind::Text if comp_op.map.is_none() => {
-                    return Ok(SrcOutput::Text(decoded));
+                    return Ok(SrcOutput::Text(decoded.into_owned()));
                 }
                 ReturnKind::Raw if comp_op.map.is_none() => {
                     return Ok(SrcOutput::Raw(root_val));
                 }
                 ReturnKind::Records if comp_op.map.is_none() => {
                     // A1 §B.4: html without map returns rows directly.
-                    let items = match root_val {
+                    let mut items = match root_val {
                         Value::Array(rows) => rows,
                         other => vec![other],
                     };
+                    if let Some(limit) = requested_limit {
+                        items.truncate(limit);
+                    }
                     return Ok(SrcOutput::Records {
                         items,
                         hits: None,
@@ -1222,12 +1236,12 @@ impl Source for ManifestSource {
             })?;
 
             // Evaluate map.items as strict stream (A1 §B.5 — NO silent array unwrapping).
-            let raw_items: Vec<Value> = comp_map
+            let raw_items: Vec<Val> = comp_map
                 .items
-                .eval_stream(&root_val, &p_val, &cfg_val, MAX_JAQ_STREAM_ITEMS)?
-                .into_iter()
-                .filter(|v| !v.is_null())
-                .collect();
+                .run(root.clone(), &vars)
+                .take(MAX_JAQ_STREAM_ITEMS)
+                .filter(|item| !matches!(item, Ok(Val::Null)))
+                .collect::<Result<_, _>>()?;
 
             let page_count = raw_items.len();
 
@@ -1235,7 +1249,7 @@ impl Source for ManifestSource {
             let page_total: Option<usize> = comp_map
                 .total
                 .as_ref()
-                .and_then(|tf| tf.eval_one(&root_val, &p_val, &cfg_val).ok().flatten())
+                .and_then(|tf| tf.first(&root, &vars).ok().flatten())
                 .and_then(|v| match v {
                     Value::Number(n) => n.as_u64().and_then(|u| usize::try_from(u).ok()),
                     Value::String(s) => s.trim().parse::<usize>().ok(),
@@ -1245,7 +1259,7 @@ impl Source for ManifestSource {
             // Extract next_cursor from map.next_cursor or Link header (resolving relative RFC 8288 URLs).
             let mut page_next_cursor: Option<String> = None;
             if let Some(nc_f) = &comp_map.next_cursor
-                && let Some(nc_val) = nc_f.eval_one(&root_val, &p_val, &cfg_val)?
+                && let Some(nc_val) = nc_f.first(&root, &vars)?
             {
                 let s = match nc_val {
                     Value::Null => None,
@@ -1284,7 +1298,10 @@ impl Source for ManifestSource {
                         ))
                     })?;
                     for item in &raw_items {
-                        if let Some(v) = hit_f.eval_one(item, &p_val, &cfg_val)?
+                        if requested_limit.is_some_and(|limit| all_hits.len() >= limit) {
+                            break;
+                        }
+                        if let Some(v) = hit_f.first(item, &vars)?
                             && !v.is_null()
                         {
                             all_hits.push(value_to_hit(v, &self.manifest.id, default_kind)?);
@@ -1299,7 +1316,10 @@ impl Source for ManifestSource {
                         ))
                     })?;
                     for item in &raw_items {
-                        if let Some(v) = work_f.eval_one(item, &p_val, &cfg_val)?
+                        if requested_limit.is_some_and(|limit| all_works.len() >= limit) {
+                            break;
+                        }
+                        if let Some(v) = work_f.first(item, &vars)?
                             && !v.is_null()
                         {
                             all_works.push(value_to_work(v, &self.manifest.id)?);
@@ -1308,17 +1328,20 @@ impl Source for ManifestSource {
                 }
                 ReturnKind::Records => {
                     for item in &raw_items {
+                        if requested_limit.is_some_and(|limit| all_records.len() >= limit) {
+                            break;
+                        }
                         if let Some(rec_f) = &comp_map.record {
-                            if let Some(v) = rec_f.eval_one(item, &p_val, &cfg_val)?
+                            if let Some(v) = rec_f.first(item, &vars)?
                                 && !v.is_null()
                             {
                                 all_records.push(v);
                             }
                         } else {
-                            all_records.push(item.clone());
+                            all_records.push(val_to_json(item));
                         }
                         if let Some(hit_f) = &comp_map.hit
-                            && let Some(v) = hit_f.eval_one(item, &p_val, &cfg_val)?
+                            && let Some(v) = hit_f.first(item, &vars)?
                             && !v.is_null()
                         {
                             all_hits.push(value_to_hit(v, &self.manifest.id, default_kind)?);
@@ -1329,9 +1352,9 @@ impl Source for ManifestSource {
                     let mut parts = Vec::new();
                     for item in &raw_items {
                         let v = if let Some(rec_f) = &comp_map.record {
-                            rec_f.eval_one(item, &p_val, &cfg_val)?
+                            rec_f.first(item, &vars)?
                         } else {
-                            Some(item.clone())
+                            Some(val_to_json(item))
                         };
                         if let Some(val) = v {
                             parts.push(match val {
@@ -1346,11 +1369,11 @@ impl Source for ManifestSource {
                     let mut mapped = Vec::new();
                     for item in &raw_items {
                         if let Some(rec_f) = &comp_map.record {
-                            if let Some(v) = rec_f.eval_one(item, &p_val, &cfg_val)? {
+                            if let Some(v) = rec_f.first(item, &vars)? {
                                 mapped.push(v);
                             }
                         } else {
-                            mapped.push(item.clone());
+                            mapped.push(val_to_json(item));
                         }
                     }
                     return Ok(SrcOutput::Raw(Value::Array(mapped)));
@@ -1472,16 +1495,20 @@ impl Source for ManifestSource {
             }
         }
 
-        // I5: never over-return beyond requested `limit` after multi-page fetching.
-        if fetched_multi_page && let Some(lim) = requested_limit {
-            all_hits.truncate(lim);
-            all_works.truncate(lim);
-            all_records.truncate(lim);
+        // A records operation may emit a hit even if its record projection is null.
+        if let Some(limit) = requested_limit {
+            all_hits.truncate(limit);
         }
 
         match op.returns {
-            ReturnKind::Hits => Ok(SrcOutput::Hits(all_hits)),
-            ReturnKind::Works => Ok(SrcOutput::Works(all_works)),
+            ReturnKind::Hits => {
+                cx.set_next_cursor(final_next_cursor);
+                Ok(SrcOutput::Hits(all_hits))
+            }
+            ReturnKind::Works => {
+                cx.set_next_cursor(final_next_cursor);
+                Ok(SrcOutput::Works(all_works))
+            }
             ReturnKind::Records => {
                 let hits = if comp_op.map.as_ref().and_then(|m| m.hit.as_ref()).is_some() {
                     Some(all_hits)
@@ -1504,10 +1531,12 @@ impl Source for ManifestSource {
 // Compilation & validation helpers
 // ---------------------------------------------------------------------------
 
-fn compile_manifest(
+fn compile_op(
     manifest: &ManifestDecl,
+    op_name: &str,
+    op: &OpSpec,
     is_user_override: bool,
-) -> Result<CompiledManifest, String> {
+) -> Result<CompiledOp, String> {
     let compile_expr = |expr: &str| -> Result<CompiledFilter, FsmError> {
         if is_user_override {
             compile_user_filter(expr)
@@ -1516,82 +1545,63 @@ fn compile_manifest(
         }
     };
 
-    let mut ops = HashMap::with_capacity(manifest.op.len());
-    for (op_name, op) in manifest.op.iter() {
-        let compile_opt =
-            |label: &str, expr: Option<&str>| -> Result<Option<CompiledFilter>, String> {
-                let Some(raw) = expr else {
-                    return Ok(None);
-                };
-                let resolved = manifest
-                    .resolve_ref(raw)
-                    .map_err(|e| format!("op.{op_name}.{label}: {e}"))?;
-                compile_expr(resolved)
-                    .map(Some)
-                    .map_err(|e| format!("op.{op_name}.{label}: {e}"))
+    let compile = |label: &str, raw: &str| -> Result<CompiledFilter, String> {
+        let resolved = manifest
+            .resolve_ref(raw)
+            .map_err(|e| format!("op.{op_name}.{label}: {e}"))?;
+        compile_expr(resolved).map_err(|e| format!("op.{op_name}.{label}: {e}"))
+    };
+    let compile_opt =
+        |label: &str, expr: Option<&str>| expr.map(|raw| compile(label, raw)).transpose();
+
+    let compile_body = |prefix: &str, b: &BodySpec| -> Result<CompiledBody, String> {
+        Ok(CompiledBody {
+            jaq: compile_opt(&format!("{prefix}.jaq"), b.jaq.as_deref())?,
+            variables_jaq: compile_opt(
+                &format!("{prefix}.variables_jaq"),
+                b.variables_jaq.as_deref(),
+            )?,
+        })
+    };
+
+    let query_jaq = compile_opt("query_jaq", op.query_jaq.as_deref())?;
+    let body = match &op.body {
+        Some(b) => Some(compile_body("body", b)?),
+        None => None,
+    };
+    let pre = match op.pre.first() {
+        Some(p) => {
+            let bind = compile("pre[0].bind", &p.bind)?;
+            let pre_body = match &p.body {
+                Some(b) => Some(compile_body("pre[0].body", b)?),
+                None => None,
             };
-
-        let compile_body = |prefix: &str, b: &BodySpec| -> Result<CompiledBody, String> {
-            Ok(CompiledBody {
-                jaq: compile_opt(&format!("{prefix}.jaq"), b.jaq.as_deref())?,
-                variables_jaq: compile_opt(
-                    &format!("{prefix}.variables_jaq"),
-                    b.variables_jaq.as_deref(),
-                )?,
+            Some(CompiledPre {
+                bind,
+                body: pre_body,
             })
-        };
+        }
+        None => None,
+    };
+    let map = match &op.map {
+        Some(m) => Some(CompiledMap {
+            items: compile("map.items", &m.items)?,
+            next_cursor: compile_opt("map.next_cursor", m.next_cursor.as_deref())?,
+            total: compile_opt("map.total", m.total.as_deref())?,
+            error: compile_opt("map.error", m.error.as_deref())?,
+            work: compile_opt("map.work", m.work.as_deref())?,
+            record: compile_opt("map.record", m.record.as_deref())?,
+            hit: compile_opt("map.hit", m.hit.as_deref())?,
+        }),
+        None => None,
+    };
 
-        let query_jaq = compile_opt("query_jaq", op.query_jaq.as_deref())?;
-        let body = match &op.body {
-            Some(b) => Some(compile_body("body", b)?),
-            None => None,
-        };
-        let pre = match op.pre.first() {
-            Some(p) => {
-                let bind =
-                    compile_expr(&p.bind).map_err(|e| format!("op.{op_name}.pre[0].bind: {e}"))?;
-                let pre_body = match &p.body {
-                    Some(b) => Some(compile_body("pre[0].body", b)?),
-                    None => None,
-                };
-                Some(CompiledPre {
-                    bind,
-                    body: pre_body,
-                })
-            }
-            None => None,
-        };
-        let map = match &op.map {
-            Some(m) => {
-                let resolved_items = manifest
-                    .resolve_ref(&m.items)
-                    .map_err(|e| format!("op.{op_name}.map.items: {e}"))?;
-                let items = compile_expr(resolved_items)
-                    .map_err(|e| format!("op.{op_name}.map.items: {e}"))?;
-                Some(CompiledMap {
-                    items,
-                    next_cursor: compile_opt("map.next_cursor", m.next_cursor.as_deref())?,
-                    total: compile_opt("map.total", m.total.as_deref())?,
-                    error: compile_opt("map.error", m.error.as_deref())?,
-                    work: compile_opt("map.work", m.work.as_deref())?,
-                    record: compile_opt("map.record", m.record.as_deref())?,
-                    hit: compile_opt("map.hit", m.hit.as_deref())?,
-                })
-            }
-            None => None,
-        };
-
-        ops.insert(
-            op_name.to_owned(),
-            CompiledOp {
-                query_jaq,
-                body,
-                pre,
-                map,
-            },
-        );
-    }
-    Ok(CompiledManifest { ops })
+    Ok(CompiledOp {
+        query_jaq,
+        body,
+        pre,
+        map,
+    })
 }
 
 fn validate_and_default_params(
@@ -2042,15 +2052,15 @@ fn set_header_ci(headers: &mut Vec<(String, String)>, name: String, value: Strin
 // Response decoding, parsing, and output mapping
 // ---------------------------------------------------------------------------
 
-fn decode_body(resp: &HttpBytes) -> String {
+fn decode_body(resp: &HttpBytes) -> Cow<'_, str> {
     if let Some(ct) = resp.header("content-type")
         && let Some(charset) = extract_charset(ct)
         && let Some(enc) = encoding_rs::Encoding::for_label(charset.as_bytes())
     {
         let (cow, _, _) = enc.decode(&resp.body);
-        return cow.into_owned();
+        return cow;
     }
-    String::from_utf8_lossy(&resp.body).into_owned()
+    String::from_utf8_lossy(&resp.body)
 }
 
 fn extract_charset(content_type: &str) -> Option<&str> {
@@ -2110,15 +2120,19 @@ fn parse_response_body(
 
 fn value_to_hit(v: Value, source_id: &str, default_kind: HitKind) -> Result<Hit, FsmError> {
     let has_explicit_kind = v.get("kind").is_some_and(|k| !k.is_null());
-    let mut hit: Hit = serde_json::from_value(v.clone()).map_err(|e| {
+    let mut hit: Hit = serde_json::from_value(v).map_err(|e| {
         FsmError::upstream(
             source_id,
             None,
-            format!("map.hit does not deserialize into Hit: {e} (value: {v})"),
+            format!("map.hit does not deserialize into Hit: {e}"),
         )
     })?;
-    hit.title = hit.title.trim().to_owned();
-    hit.snippet = hit.snippet.trim().to_owned();
+    if hit.title.trim().len() != hit.title.len() {
+        hit.title = hit.title.trim().to_owned();
+    }
+    if hit.snippet.trim().len() != hit.snippet.len() {
+        hit.snippet = hit.snippet.trim().to_owned();
+    }
     if hit.date.as_deref().is_none_or(|d| d.trim().is_empty()) {
         hit.date = None;
         hit.date_source = None;
@@ -2136,11 +2150,11 @@ fn value_to_hit(v: Value, source_id: &str, default_kind: HitKind) -> Result<Hit,
 }
 
 fn value_to_work(v: Value, source_id: &str) -> Result<ScholarlyWork, FsmError> {
-    let mut work: ScholarlyWork = serde_json::from_value(v.clone()).map_err(|e| {
+    let mut work: ScholarlyWork = serde_json::from_value(v).map_err(|e| {
         FsmError::upstream(
             source_id,
             None,
-            format!("map.work does not deserialize into ScholarlyWork: {e} (value: {v})"),
+            format!("map.work does not deserialize into ScholarlyWork: {e}"),
         )
     })?;
     if work.sources.is_empty() {
@@ -2163,9 +2177,16 @@ fn empty_output_for_op(op_name: &str, op: &OpSpec) -> SrcOutput {
     }
 }
 
+fn record_transport_limit(cx: &SrcCx, e: &FsmError) {
+    if matches!(e, FsmError::RateLimited { .. }) {
+        let _ = cx.upstream_rate_limit.set(false);
+    }
+}
+
 fn parse_retry_after(resp: &HttpBytes) -> Option<u64> {
     resp.header("retry-after")
-        .and_then(|v| v.trim().parse::<u64>().ok())
+        .and_then(fsm_net::ratelimit::parse_retry_after)
+        .map(|duration| duration.as_secs())
 }
 
 fn parse_link_next(header: &str) -> Option<String> {

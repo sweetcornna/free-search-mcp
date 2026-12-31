@@ -4,15 +4,15 @@ use crate::host_api::render_host_declarations;
 use serde_json::{Value, json};
 
 /// MCP `ServerInfo.instructions` (`SPEC.md` §2.2, ruling R5; hard gate <= 450 bytes).
-const SERVER_INSTRUCTIONS: &str = "Use `ask` for small factual lookups (versions, dates, prices, definitions, one-off questions). Use `search` for multi-engine discovery (live verticals, `cache`, or 300+ source `catalog`). Use `exec` to fetch pages, read docs, query scholarly graphs/full text, or run multi-step research. Search snippets are summaries: read pages via `web.fetch` before relying on exact numbers or rules.";
+const SERVER_INSTRUCTIONS: &str = "Use `ask` for one-off facts such as versions, dates, prices, or definitions. Use `search` for live discovery, cached pages, or the source catalog. Use `exec` for documents, scholarly graphs, full text, or multi-step research. Verify exact numbers and rules on the source page with `web.fetch`.";
 
 const SEARCH_TITLE: &str = "Search web, verticals, cache, or catalog";
 const EXEC_TITLE: &str = "Run sandboxed JS with web/scholar/doc/source/cache APIs";
 const ASK_TITLE: &str = "Quick factual lookup with cited passages or agent";
 
-const SEARCH_DESCRIPTION: &str = "Keyless live search (web, academic, news, code, docs, dataset, finance, security, gov, media, forum, reference, or sub-scopes). `web` auto-routes registry queries. Offline `cache` searches fetched pages (FTS5). Offline `catalog` finds 300+ sources, 18 protocols, and exec APIs. Fetch pages via `exec` to verify exact dates, numbers, or rules.";
+const SEARCH_DESCRIPTION: &str = "Live web, academic, news, code, docs, dataset, finance, security, gov, media, commerce, forum, reference, and sub-scopes. Offline: cache searches fetched pages (FTS5), catalog finds 600+ sources, protocols and exec APIs.";
 
-const EXEC_DESCRIPTION_PREFIX: &str = "Sandboxed ES2020 JS (QuickJS-NG, no fs/env/sockets) for multi-source research or custom logic. Batch with Promise.all. Find more sources and APIs via catalog.search(q).\n\n```ts\n";
+const EXEC_DESCRIPTION_PREFIX: &str = "Sandboxed ES2020 JS (no fs/env/sockets). Batch via Promise.all. Find APIs via catalog.search(q).\n\n```ts\n";
 
 const ASK_DESCRIPTION: &str = "Quick factual lookups with citations (versions, dates, prices, definitions). Answers use direct registries, top pages, or a configured answer agent.";
 
@@ -83,7 +83,7 @@ fn search_input_schema() -> Value {
         "properties": {
             "query": {"type": "string", "description": "Keywords, DOI/arXiv/CVE, FTS5 query (cache), or terms (catalog)."},
             "scope": {"type": "string", "default": "web", "description": "Vertical scope (see description), sub-scope, 'cache', or 'catalog'."},
-            "sources": {"type": "array", "items": {"type": "string"}, "description": "Explicit catalog source IDs; bypasses routing."},
+            "sources": {"type": "array", "items": {"type": "string"}, "description": "Source IDs or unique aliases. Bypasses routing."},
             "freshness": {"type": "string", "enum": ["day", "week", "month", "year"]},
             "domains": {"type": "array", "items": {"type": "string"}, "description": "'site.com' includes, '-site.com' excludes."},
             "lang": {"type": "string", "description": "BCP-47 locale hint (auto if omitted)."},

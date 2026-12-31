@@ -1,0 +1,29 @@
+{
+  "version": 1,
+  "source": "dataverse_iit",
+  "op": "search",
+  "recordedAt": "2026-12-31T09:23:21Z",
+  "exchanges": [
+    {
+      "request": {
+        "method": "GET",
+        "url": "https://dataverse.iit.it/api/search?q=robot&type=dataset&per_page=2",
+        "headersSubset": {
+          "accept": "application/json"
+        },
+        "bodySha256": null
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "content-type",
+            "application/json;charset=UTF-8"
+          ]
+        ],
+        "bodyText": "{\"status\":\"OK\",\"data\":{\"q\":\"robot\",\"total_count\":10,\"start\":0,\"count_in_response\":2,\"items\":[{\"name\":\"Replication Data for: One-Step Enhancer: Deblurring and Denoising of OCT Images\",\"type\":\"dataset\",\"url\":\"https://doi.org/10.48557/RI3EQG\",\"global_id\":\"doi:10.48557/RI3EQG\",\"description\":\"OCT datasets of pork larynx and rabbit eyes, supporting the findings of Li, S.; Azam, M.A.; Gunalan, A.; Mattos, L.S. One-Step Enhancer: Deblurring and Denoising of OCT Images. Appl. Sci. 2022, 12, 10092. https://doi.org/10.3390/app121910092.\",\"published_at\":\"2022-12-12T15:47:03Z\",\"authors\":[\"Li, Shunlei\",\"Azam, Muhammad Adeel\",\"Gunalan, Ajay\",\"Mattos, Leonardo S.\"]},{\"name\":\"Replication Data for: GARField: Addressing the visual Sim-to-Real gap in garment manipulation with mesh-attached radiance fields\",\"type\":\"dataset\",\"url\":\"https://doi.org/10.48557/UETPNP\",\"global_id\":\"doi:10.48557/UETPNP\",\"description\":\"Multi-view RGB-D image dataset of sock in a calibrated and registered scene. Replication Data for: GARField: Addressing the visual Sim-to-Real gap in garment manipulation with mesh-attached radiance fields\",\"published_at\":\"2024-12-06T09:38:22Z\",\"authors\":[\"Delehelle, Donatien\"]}]}}",
+        "bodyB64": null
+      }
+    }
+  ]
+}

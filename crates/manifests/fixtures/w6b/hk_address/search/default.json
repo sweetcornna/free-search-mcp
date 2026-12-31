@@ -1,0 +1,29 @@
+{
+  "version": 1,
+  "source": "hk_address",
+  "op": "search",
+  "recordedAt": "2026-12-31T11:34:43Z",
+  "exchanges": [
+    {
+      "request": {
+        "method": "GET",
+        "url": "https://www.als.gov.hk/lookup?n=3&q=%E6%B5%B7%E6%80%A1%E5%8D%8A%E5%B3%B6",
+        "headersSubset": {
+          "accept": "application/json"
+        },
+        "bodySha256": null
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "content-type",
+            "application/json;charset=UTF-8"
+          ]
+        ],
+        "bodyText": "{\"RequestAddress\":{\"AddressLine\":[\"海怡半島\"]},\"SuggestedAddress\":[{\"Address\":{\"PremisesAddress\":{\"EngPremisesAddress\":{\"BuildingName\":\"MARINA SQUARE WEST CENTRE\",\"EngEstate\":{\"EstateName\":\"SOUTH HORIZONS\"},\"EngStreet\":{\"StreetName\":\"SOUTH HORIZON DRIVE\",\"BuildingNoFrom\":\"12A\"},\"EngDistrict\":{\"DcDistrict\":\"SOUTHERN DISTRICT\"},\"Region\":\"HK\"},\"ChiPremisesAddress\":{\"Region\":\"香港\",\"ChiDistrict\":{\"DcDistrict\":\"南區\"},\"ChiStreet\":{\"StreetName\":\"海怡路\",\"BuildingNoFrom\":\"12A\"},\"ChiEstate\":{\"EstateName\":\"海怡半島\"},\"BuildingName\":\"海怡西商場\"},\"GeoAddress\":\"3317311677T20050430\",\"GeospatialInformation\":{\"Northing\":\"811677\",\"Easting\":\"833173\",\"Latitude\":\"22.24384\",\"Longitude\":\"114.14685\"}}},\"ValidationInformation\":{\"Score\":70.00}},{\"Address\":{\"PremisesAddress\":{\"EngPremisesAddress\":{\"BuildingName\":\"VICTORIA (SOUTH HORIZONS) INTERNATIONAL KINDERGARTEN\",\"EngEstate\":{\"EstateName\":\"SOUTH HORIZONS\",\"EngPhase\":{\"PhaseName\":\"PHASE II\"}},\"EngStreet\":{\"StreetName\":\"SOUTH HORIZON DRIVE\",\"BuildingNoFrom\":\"13A\",\"BuildingNoTo\":\"16\"},\"EngDistrict\":{\"DcDistrict\":\"SOUTHERN DISTRICT\"},\"Region\":\"HK\"},\"ChiPremisesAddress\":{\"Region\":\"香港\",\"ChiDistrict\":{\"DcDistrict\":\"南區\"},\"ChiStreet\":{\"StreetName\":\"海怡路\",\"BuildingNoFrom\":\"13A\",\"BuildingNoTo\":\"16\"},\"ChiEstate\":{\"EstateName\":\"海怡半島\",\"ChiPhase\":{\"PhaseName\":\"第二期\"}},\"BuildingName\":\"維多利亞（海怡）國際幼稚園\"},\"GeoAddress\":\"3307611594P20060312\",\"GeospatialInformation\":{\"Northing\":\"811594\",\"Easting\":\"833076\",\"Latitude\":\"22.24309\",\"Longitude\":\"114.14591\"}}},\"ValidationInformation\":{\"Score\":70.00}},{\"Address\":{\"PremisesAddress\":{\"EngPremisesAddress\":{\"BuildingName\":\"MARINA SQUARE EAST CENTRE\",\"EngEstate\":{\"EstateName\":\"SOUTH HORIZONS\"},\"EngStreet\":{\"StreetName\":\"SOUTH HORIZON DRIVE\",\"BuildingNoFrom\":\"18A\"},\"EngDistrict\":{\"DcDistrict\":\"SOUTHERN DISTRICT\"},\"Region\":\"HK\"},\"ChiPremisesAddress\":{\"Region\":\"香港\",\"ChiDistrict\":{\"DcDistrict\":\"南區\"},\"ChiStreet\":{\"StreetName\":\"海怡路\",\"BuildingNoFrom\":\"18A\"},\"ChiEstate\":{\"EstateName\":\"海怡半島\"},\"BuildingName\":\"海怡東商場\"},\"GeoAddress\":\"3331811614T20050430\",\"GeospatialInformation\":{\"Northing\":\"811614\",\"Easting\":\"833318\",\"Latitude\":\"22.24327\",\"Longitude\":\"114.14826\"}}},\"ValidationInformation\":{\"Score\":70.00}}]}",
+        "bodyB64": null
+      }
+    }
+  ]
+}

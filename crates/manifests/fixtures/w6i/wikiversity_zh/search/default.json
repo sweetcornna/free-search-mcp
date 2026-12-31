@@ -1,0 +1,33 @@
+{
+  "version": 1,
+  "source": "wikiversity_zh",
+  "op": "search",
+  "recordedAt": "2026-12-31T09:21:51Z",
+  "exchanges": [
+    {
+      "request": {
+        "method": "GET",
+        "url": "https://zh.wikiversity.org/w/api.php?action=query&list=search&srsearch=%E6%95%B8%E5%AD%B8&srlimit=2&format=json",
+        "headersSubset": {
+          "accept": "application/json"
+        },
+        "bodySha256": null
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "cache-control",
+            "private, must-revalidate, max-age=0"
+          ],
+          [
+            "content-type",
+            "application/json; charset=utf-8"
+          ]
+        ],
+        "bodyText": "{\"batchcomplete\":\"\",\"continue\":{\"sroffset\":2,\"continue\":\"-||\"},\"query\":{\"searchinfo\":{\"totalhits\":177},\"search\":[{\"ns\":0,\"title\":\"數學形成、純數學與應用數學及美學\",\"pageid\":835,\"size\":2551,\"wordcount\":365,\"snippet\":\"<span class=\\\"searchmatch\\\">數學</span>之形成 每當有涉及數量、結構、空間及變化等方面的困難問題時，通常就需要用到<span class=\\\"searchmatch\\\">數學</span>工具去解決問題，而這往往也拓展了<span class=\\\"searchmatch\\\">數學</span>的研究範疇。一開始，<span class=\\\"searchmatch\\\">數學</span>的運用可見於貿易、土地測量及之後的天文學。今日，所有的科學都存在著值得數學家研究的問題，且<span class=\\\"searchmatch\\\">數學</span>本身亦給出了許多的問題。\",\"timestamp\":\"2022-12-14T03:48:35Z\"},{\"ns\":0,\"title\":\"数学\",\"pageid\":601,\"size\":986,\"wordcount\":132,\"snippet\":\"<span class=\\\"searchmatch\\\">数学</span>讨论聚合页 <span class=\\\"searchmatch\\\">數學</span>使用在不同的領域中，包括科學、工程、醫學和經濟學等。<span class=\\\"searchmatch\\\">數學</span>對這些領域的應用通常被稱為應用<span class=\\\"searchmatch\\\">數學</span>，有時亦會激起新的<span class=\\\"searchmatch\\\">數學</span>發現，並導致全新學科的發展，例如物理学的实质性发展中建立的某些理论激发<span class=\\\"searchmatch\\\">数学</span>家对于某些问题的不同角度的思考。數學家也研究純<span class=\\\"searchmatch\\\">數學</span>，就是<span class=\\\"searchmatch\\\">數學</span>\",\"timestamp\":\"2022-12-14T03:46:24Z\"}]}}",
+        "bodyB64": null
+      }
+    }
+  ]
+}

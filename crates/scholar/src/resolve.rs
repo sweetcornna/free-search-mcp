@@ -24,7 +24,7 @@ use crate::ids::{Pid, is_preprint_doi};
 use crate::lookup::{Fetched, Http, LookupCx, Provider};
 use crate::merge::{Member, merge_members, prepare_parsed};
 use crate::parse::{
-    arxiv_feed, crossref_items, crossref_work, idconv_ids, openalex_work, s2_paper,
+    arxiv_feed, crossref_items, crossref_work, fill_url, idconv_ids, openalex_work, s2_paper,
 };
 use fsm_core::{CallCx, ScholarQuery, ScholarlyWork, WorkIds};
 use serde_json::Value;
@@ -156,7 +156,10 @@ impl Gather {
                 r.notes.insert(0, missing());
             }
         } else {
-            r.work = Some(merge_members(&self.members));
+            let mut work = merge_members(&self.members);
+            r.pid.fill_missing(&mut work.ids);
+            fill_url(&mut work);
+            r.work = Some(work);
         }
         r
     }
@@ -204,21 +207,26 @@ impl ScholarCore {
         }
     }
 
-    /// Resolve a non-title id (no cache).
-    pub(crate) async fn resolve_pid(&self, pid: &Pid, cx: &CallCx) -> Resolution {
+    /// Resolve an identifier or title, sharing the cache policy across lookups.
+    pub(crate) async fn resolve_pid(
+        &self,
+        pid: &Pid,
+        cx: &CallCx,
+        max_age_s: Option<u64>,
+    ) -> Resolution {
+        let lcx = LookupCx::new(cx, self.timing.lookup_timeout, max_age_s);
         match pid {
-            Pid::Doi(d) => self.by_doi(d, cx).await,
-            Pid::Arxiv(a) => self.by_arxiv(a, cx).await,
-            Pid::Pmid(_) | Pid::Pmcid(_) => self.by_pubmed(pid, cx).await,
-            Pid::OpenAlex(w) => self.by_openalex(w, cx).await,
-            Pid::S2(_) => self.by_s2(pid, cx).await,
+            Pid::Doi(d) => self.by_doi(d, lcx).await,
+            Pid::Arxiv(a) => self.by_arxiv(a, lcx).await,
+            Pid::Pmid(_) | Pid::Pmcid(_) => self.by_pubmed(pid, lcx).await,
+            Pid::OpenAlex(w) => self.by_openalex(w, lcx).await,
+            Pid::S2(_) => self.by_s2(pid, lcx).await,
             Pid::Title(t) => self.by_title(t, cx).await,
         }
     }
 
-    async fn by_doi(&self, doi: &str, cx: &CallCx) -> Resolution {
+    async fn by_doi(&self, doi: &str, lcx: LookupCx) -> Resolution {
         let http = self.http();
-        let lcx = self.lookup_cx(cx);
         let pid = Pid::Doi(doi.to_owned());
         let (cr, oa, s2) = tokio::join!(
             http.fetch(Provider::Crossref, http.crossref_request(doi), &lcx),
@@ -256,16 +264,15 @@ impl ScholarCore {
             && let Fetched::Found(body) = http
                 .fetch(Provider::PmcIdconv, http.idconv_request(doi), &lcx)
                 .await
-            && let Some(ids) = json(&body).as_ref().and_then(idconv_ids)
+            && let Some(ids) = converted_ids(&body, &r.pid)
         {
             fill_ids(&mut w.ids, &ids);
         }
         r
     }
 
-    async fn by_arxiv(&self, id: &str, cx: &CallCx) -> Resolution {
+    async fn by_arxiv(&self, id: &str, lcx: LookupCx) -> Resolution {
         let http = self.http();
-        let lcx = self.lookup_cx(cx);
         let pid = Pid::Arxiv(id.to_owned());
         let (ax, s2, oa) = tokio::join!(
             http.fetch(Provider::Arxiv, http.arxiv_request(id), &lcx),
@@ -398,18 +405,17 @@ impl ScholarCore {
         })
     }
 
-    async fn by_pubmed(&self, pid: &Pid, cx: &CallCx) -> Resolution {
+    async fn by_pubmed(&self, pid: &Pid, lcx: LookupCx) -> Resolution {
         let http = self.http();
-        let lcx = self.lookup_cx(cx);
         let conv = http
             .fetch(Provider::PmcIdconv, http.idconv_request(pid.value()), &lcx)
             .await;
         let ids = match &conv {
-            Fetched::Found(b) => json(b).as_ref().and_then(idconv_ids),
+            Fetched::Found(b) => converted_ids(b, pid),
             _ => None,
         };
         if let Some(doi) = ids.as_ref().and_then(|i| i.doi.clone()) {
-            let mut r = Box::pin(self.by_doi(&doi, cx)).await;
+            let mut r = self.by_doi(&doi, lcx).await;
             r.pid = pid.clone();
             if let (Some(w), Some(ids)) = (r.work.as_mut(), ids.as_ref()) {
                 fill_ids(&mut w.ids, ids);
@@ -444,9 +450,8 @@ impl ScholarCore {
         r
     }
 
-    async fn by_openalex(&self, id: &str, cx: &CallCx) -> Resolution {
+    async fn by_openalex(&self, id: &str, lcx: LookupCx) -> Resolution {
         let http = self.http();
-        let lcx = self.lookup_cx(cx);
         let pid = Pid::OpenAlex(id.to_owned());
         let oa = self
             .fetch_opt(&http, Provider::OpenAlex, http.openalex_request(&pid), &lcx)
@@ -484,9 +489,8 @@ impl ScholarCore {
         g.finish(pid, || format!("No OpenAlex work {id}."))
     }
 
-    async fn by_s2(&self, pid: &Pid, cx: &CallCx) -> Resolution {
+    async fn by_s2(&self, pid: &Pid, lcx: LookupCx) -> Resolution {
         let http = self.http();
-        let lcx = self.lookup_cx(cx);
         let s2 = self
             .fetch_opt(&http, Provider::SemanticScholar, http.s2_request(pid), &lcx)
             .await;
@@ -522,7 +526,7 @@ impl ScholarCore {
         let mut q = ScholarQuery::new(title);
         q.limit = 5;
         let result = match self
-            .keyword_search(&q, title, crate::rank::SortMode::Relevance, 5, cx)
+            .keyword_search(&q, crate::rank::SortMode::Relevance, 5, cx)
             .await
         {
             Ok(res) => res,
@@ -535,6 +539,7 @@ impl ScholarCore {
         if result.works.is_empty() && result.meta.sources.is_empty() {
             r.upstream_failed = true;
         }
+        r.cached = result.meta.cached;
         r.notes = result.meta.notes;
         let titles = result.works.iter().map(|w| w.title.as_str());
         match best_title_match(title, titles) {
@@ -598,7 +603,34 @@ fn same_registry_title(base: &ScholarlyWork, cand: &ScholarlyWork) -> bool {
     true
 }
 
+fn converted_ids(body: &[u8], pid: &Pid) -> Option<WorkIds> {
+    let response = json(body)?;
+    let mut ids = idconv_ids(&response)?;
+    // A crosswalk can be retrieved under any one of its three identifiers.
+    let reported = match pid {
+        Pid::Doi(_) => ids.doi.as_deref(),
+        Pid::Pmid(_) => ids.pmid.as_deref(),
+        Pid::Pmcid(_) => ids.pmcid.as_deref(),
+        _ => return None,
+    }
+    .or_else(|| response["records"][0]["requested-id"].as_str())?;
+    if !reported.trim().eq_ignore_ascii_case(pid.value()) {
+        return None;
+    }
+    pid.fill_missing(&mut ids);
+    Some(ids)
+}
+
 fn fill_ids(dst: &mut WorkIds, src: &WorkIds) {
+    // The whole PMC crosswalk belongs to one work. A conflicting DOI or
+    // PubMed id invalidates the link, including fields that are missing.
+    let conflicts = |a: &Option<String>, b: &Option<String>| a.is_some() && b.is_some() && a != b;
+    if conflicts(&dst.doi, &src.doi)
+        || conflicts(&dst.pmid, &src.pmid)
+        || conflicts(&dst.pmcid, &src.pmcid)
+    {
+        return;
+    }
     for (d, s) in [
         (&mut dst.doi, &src.doi),
         (&mut dst.pmid, &src.pmid),

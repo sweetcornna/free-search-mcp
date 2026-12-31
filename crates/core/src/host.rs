@@ -94,13 +94,14 @@ pub enum RenderKind {
     ResearchBrief,
     CitationGraph,
     CatalogList,
+    CacheList,
     InlineImage,
     AskResponse,
 }
 
 impl RenderKind {
-    /// All 12 tags.
-    pub const ALL: [RenderKind; 12] = [
+    /// All render tags.
+    pub const ALL: [RenderKind; 13] = [
         Self::PageResult,
         Self::PageList,
         Self::DocSlice,
@@ -111,6 +112,7 @@ impl RenderKind {
         Self::ResearchBrief,
         Self::CitationGraph,
         Self::CatalogList,
+        Self::CacheList,
         Self::InlineImage,
         Self::AskResponse,
     ];
@@ -128,6 +130,7 @@ impl RenderKind {
             Self::ResearchBrief => "ResearchBrief",
             Self::CitationGraph => "CitationGraph",
             Self::CatalogList => "CatalogList",
+            Self::CacheList => "CacheList",
             Self::InlineImage => "InlineImage",
             Self::AskResponse => "AskResponse",
         }
@@ -241,6 +244,23 @@ impl CallCx {
         self.deadline.saturating_duration_since(Instant::now())
     }
 
+    /// Bound time spent waiting on local services such as startup and SQLite.
+    /// Dropping the waiter leaves a shared operation available to other callers.
+    pub async fn wait_for<T>(&self, work: impl Future<Output = T>) -> Result<T, FsmError> {
+        // CallCx uses std::time::Instant. Pass the duration across the clock
+        // boundary so a paused/advanced Tokio clock keeps the same budget.
+        let remaining = self.remaining();
+        if remaining.is_zero() {
+            return Err(FsmError::Timeout(0));
+        }
+        tokio::select! {
+            biased;
+            () = self.cancel.cancelled() => Err(FsmError::Timeout(0)),
+            () = tokio::time::sleep(remaining) => Err(FsmError::Timeout(0)),
+            output = work => Ok(output),
+        }
+    }
+
     /// Count one host call; `BudgetExceeded` once `max_host_calls` is used up.
     pub fn charge_host_call(&self) -> Result<u32, FsmError> {
         let n = self.host_calls.fetch_add(1, Ordering::SeqCst) + 1;
@@ -290,7 +310,7 @@ mod tests {
 
     #[test]
     fn render_tags_round_trip() {
-        assert_eq!(RenderKind::ALL.len(), 12);
+        assert_eq!(RenderKind::ALL.len(), 13);
         for k in RenderKind::ALL {
             assert_eq!(RenderKind::from_tag(k.as_str()), Some(k));
         }

@@ -1,9 +1,9 @@
 //! OpenDataSoft Explore API v2.1 protocol adapter (`opendatasoft`, A1 §E #12).
 
 use crate::util::{
-    check_allowed_dialect_keys, clean_snippet, dialect_str, encode_segment, norm_date,
-    opt_int_range, opt_limit, opt_str, params_map, parse_base_url, parse_json_body, req_str,
-    send_request, unknown_op, validate_path_segment,
+    MAX_CATALOG_OFFSET, check_allowed_dialect_keys, clean_snippet, dialect_str, encode_segment,
+    next_catalog_offset, norm_date, opt_int_range, opt_limit, opt_str, params_map, parse_base_url,
+    parse_json_body, req_str, send_request, unknown_op, validate_path_segment,
 };
 use fsm_core::{
     FsmError, HttpRequest, NetClient, OpDecl, Param, ParamType, ProtocolAdapter, ProtocolOutput,
@@ -30,7 +30,8 @@ static OPS: LazyLock<Vec<OpDecl>> = LazyLock::new(|| {
                 .with_range(1.0, 50.0),
         )
         .with_param(
-            Param::new("offset", ParamType::Int, "Result offset (min 0)").with_range(0.0, 10_000.0),
+            Param::new("offset", ParamType::Int, "Result offset (min 0)")
+                .with_range(0.0, MAX_CATALOG_OFFSET as f64),
         ),
         OpDecl::new(
             "records",
@@ -49,7 +50,8 @@ static OPS: LazyLock<Vec<OpDecl>> = LazyLock::new(|| {
                 .with_range(1.0, 100.0),
         )
         .with_param(
-            Param::new("offset", ParamType::Int, "Record offset (min 0)").with_range(0.0, 10_000.0),
+            Param::new("offset", ParamType::Int, "Record offset (min 0)")
+                .with_range(0.0, MAX_CATALOG_OFFSET as f64),
         )
         .with_param(Param::new(
             "where",
@@ -175,7 +177,7 @@ impl ProtocolAdapter for OpenDataSoftAdapter {
             "search" => {
                 let query = req_str(map, "query")?;
                 let limit = opt_limit(map, 10, 1, 50)?;
-                let offset = opt_int_range(map, "offset", 0, 10_000)?;
+                let offset = opt_int_range(map, "offset", 0, MAX_CATALOG_OFFSET)?;
                 let where_expr = format!("search(*,\"{}\")", Self::escape_odsql(&query));
 
                 let mut req = HttpRequest::get(format!(
@@ -208,13 +210,9 @@ impl ProtocolAdapter for OpenDataSoftAdapter {
                     .collect();
 
                 let total = body.get("total_count").and_then(Value::as_u64).unwrap_or(0);
-                let next_pos = (offset.unwrap_or(0) as u64).saturating_add(items.len() as u64);
-
                 let mut out = ProtocolOutput::new(KIND, base_url, op);
+                out.next_cursor = next_catalog_offset(offset, items.len(), total);
                 out.items = items;
-                if !out.items.is_empty() && next_pos < total {
-                    out.next_cursor = Some(next_pos.to_string());
-                }
                 Ok(out)
             }
             "records" => {
@@ -222,7 +220,7 @@ impl ProtocolAdapter for OpenDataSoftAdapter {
                 let dataset_id = validate_path_segment("dataset_id", &raw_id)?;
                 let query = opt_str(map, "query")?;
                 let limit = opt_limit(map, 20, 1, 100)?;
-                let offset = opt_int_range(map, "offset", 0, 10_000)?;
+                let offset = opt_int_range(map, "offset", 0, MAX_CATALOG_OFFSET)?;
                 let where_param = opt_str(map, "where")?;
 
                 let effective_where = match (where_param, query) {
@@ -263,13 +261,9 @@ impl ProtocolAdapter for OpenDataSoftAdapter {
 
                 let total = body.get("total_count").and_then(Value::as_u64).unwrap_or(0);
                 let items: Vec<Value> = results.iter().take(limit).cloned().collect();
-                let next_pos = (offset.unwrap_or(0) as u64).saturating_add(items.len() as u64);
-
                 let mut out = ProtocolOutput::new(KIND, base_url, op);
+                out.next_cursor = next_catalog_offset(offset, items.len(), total);
                 out.items = items;
-                if !out.items.is_empty() && next_pos < total {
-                    out.next_cursor = Some(next_pos.to_string());
-                }
                 Ok(out)
             }
             _ => Err(unknown_op(KIND, op, &["search", "records"])),

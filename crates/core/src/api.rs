@@ -143,9 +143,11 @@ pub struct ResearchOpts {
     /// 1..=8; default 3.
     pub depth: u8,
     pub scope: Option<String>,
+    pub sources: Option<Vec<String>>,
     pub freshness: Option<Freshness>,
     pub domains: Option<Vec<String>>,
     pub lang: Option<String>,
+    pub max_age_hours: Option<f64>,
 }
 
 impl Default for ResearchOpts {
@@ -153,9 +155,11 @@ impl Default for ResearchOpts {
         Self {
             depth: 3,
             scope: None,
+            sources: None,
             freshness: None,
             domains: None,
             lang: None,
+            max_age_hours: None,
         }
     }
 }
@@ -173,6 +177,14 @@ pub struct ScholarQuery {
     pub year_from: Option<u16>,
     pub year_to: Option<u16>,
     pub oa_only: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub domains: Option<Vec<String>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub freshness: Option<Freshness>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub lang: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub max_age_hours: Option<f64>,
     /// Default 10.
     pub limit: u32,
 }
@@ -187,6 +199,10 @@ impl Default for ScholarQuery {
             year_from: None,
             year_to: None,
             oa_only: false,
+            domains: None,
+            freshness: None,
+            lang: None,
+            max_age_hours: None,
             limit: 10,
         }
     }
@@ -436,6 +452,23 @@ pub trait DocApi: Send + Sync {
         length: Option<usize>,
         cx: &CallCx,
     ) -> Result<DocSlice, FsmError>;
+    /// First slice for web.fetch. Reuse a document already downloaded while
+    /// detecting its content type, and honor the fetcher's cache age limit.
+    async fn read_for_fetch(
+        &self,
+        url: &str,
+        length: usize,
+        response: Option<(crate::net::HttpBytes, std::time::Instant)>,
+        _max_age_s: Option<u64>,
+        cx: &CallCx,
+    ) -> Result<DocSlice, FsmError> {
+        let destination = response.as_ref().map_or(url, |(resp, _)| &resp.final_url);
+        let mut slice = self.read(destination, 0, Some(length), cx).await?;
+        slice
+            .final_url
+            .get_or_insert_with(|| destination.to_owned());
+        Ok(slice)
+    }
     async fn outline(&self, source: &str, cx: &CallCx) -> Result<DocOutline, FsmError>;
 }
 
@@ -455,15 +488,91 @@ pub trait SourcesApi: Send + Sync {
     async fn catalog_describe(&self, id: &str) -> Result<CatalogDetail, FsmError>;
 }
 
+/// Convert the caller's cache-age limit to whole seconds. Zero bypasses cache reads.
+pub fn max_age_seconds(hours: f64) -> u64 {
+    if hours.is_finite() && hours > 0.0 {
+        (hours * 3600.0) as u64
+    } else {
+        0
+    }
+}
+
+/// Accept a cached page by URL and optional publication date in FTS rank order.
+pub type CacheHitFilter = dyn Fn(&str, Option<&str>) -> bool + Send + Sync;
+
 #[async_trait::async_trait]
 pub trait StoreApi: Send + Sync {
     async fn cache_search(&self, fts_query: &str, limit: u32) -> Result<Vec<CacheHit>, FsmError>;
+
+    /// Apply page age and metadata filters before counting toward the limit.
+    /// Older backends expose only ranked prefixes. SQLite streams the same
+    /// selection directly from its FTS cursor instead.
+    async fn cache_search_filtered(
+        &self,
+        fts_query: &str,
+        limit: u32,
+        max_age_s: Option<u64>,
+        accept: Option<Box<CacheHitFilter>>,
+    ) -> Result<Vec<CacheHit>, FsmError> {
+        if fts_query.trim().is_empty() || limit == 0 || max_age_s == Some(0) {
+            return Ok(Vec::new());
+        }
+        if accept.is_none() && max_age_s.is_none() {
+            return self.cache_search(fts_query, limit).await;
+        }
+        let mut width = limit;
+        loop {
+            let rows = self.cache_search(fts_query, width).await?;
+            let exhausted = rows.len() < width as usize || width == u32::MAX;
+            let mut hits = Vec::new();
+            for hit in rows {
+                if accept
+                    .as_ref()
+                    .is_some_and(|f| !f(&hit.url, hit.date.as_deref()))
+                {
+                    continue;
+                }
+                if max_age_s.is_some() && self.get_page(&hit.url, max_age_s).await?.is_none() {
+                    continue;
+                }
+                hits.push(hit);
+                if hits.len() == limit as usize {
+                    return Ok(hits);
+                }
+            }
+            if exhausted {
+                return Ok(hits);
+            }
+            width = width.saturating_mul(2);
+        }
+    }
+
     async fn get_page(
         &self,
         url: &str,
         max_age_s: Option<u64>,
     ) -> Result<Option<PageResult>, FsmError>;
     async fn put_page(&self, page: &PageResult, ttl_s: u64) -> Result<(), FsmError>;
+    /// Index the final page once and make the requested URLs resolve to it.
+    /// Stores without alias support retain their original URL-keyed behavior.
+    async fn put_page_with_aliases(
+        &self,
+        page: &PageResult,
+        aliases: &[&str],
+        ttl_s: u64,
+    ) -> Result<(), FsmError> {
+        self.put_page(page, ttl_s).await?;
+        for &url in aliases {
+            let mut alias = page.clone();
+            url.clone_into(&mut alias.url);
+            self.put_page(&alias, ttl_s).await?;
+        }
+        Ok(())
+    }
+    /// Discard a superseded page when the new response cannot be indexed in full.
+    async fn invalidate_pages(&self, _urls: &[&str]) -> Result<(), FsmError> {
+        Ok(())
+    }
     /// M7: `exec:*` stored under session_id=""; shared:true stored under "shared"; else caller session_id.
     async fn kv_put(
         &self,
@@ -489,6 +598,17 @@ pub trait StoreApi: Send + Sync {
         &self,
         key: &str,
     ) -> Result<Option<(bytes::Bytes, Option<String>, Option<String>)>, FsmError>;
+    /// Backends without timestamps can only satisfy unrestricted reads.
+    async fn api_cache_get_with_age(
+        &self,
+        key: &str,
+        max_age_s: Option<u64>,
+    ) -> Result<Option<(bytes::Bytes, Option<String>, Option<String>)>, FsmError> {
+        if max_age_s.is_some() {
+            return Ok(None);
+        }
+        self.api_cache_get(key).await
+    }
     async fn api_cache_put(
         &self,
         key: &str,
@@ -502,6 +622,17 @@ pub trait StoreApi: Send + Sync {
         &self,
         canonical_key_or_pid: &str,
     ) -> Result<Option<ScholarlyWork>, FsmError>;
+    /// Apply the age bound to both the canonical key and all alternate identifiers.
+    async fn scholar_get_with_age(
+        &self,
+        canonical_key_or_pid: &str,
+        max_age_s: Option<u64>,
+    ) -> Result<Option<ScholarlyWork>, FsmError> {
+        if max_age_s.is_some() {
+            return Ok(None);
+        }
+        self.scholar_get(canonical_key_or_pid).await
+    }
     async fn scholar_put(
         &self,
         canonical_key: &str,

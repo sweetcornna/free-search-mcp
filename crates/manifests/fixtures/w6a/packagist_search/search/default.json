@@ -1,0 +1,33 @@
+{
+  "version": 1,
+  "source": "packagist_search",
+  "op": "search",
+  "recordedAt": "2026-12-31T09:19:55Z",
+  "exchanges": [
+    {
+      "request": {
+        "method": "GET",
+        "url": "https://packagist.org/search.json?per_page=3&q=monolog",
+        "headersSubset": {
+          "accept": "application/json"
+        },
+        "bodySha256": null
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "cache-control",
+            "public, s-maxage=300"
+          ],
+          [
+            "content-type",
+            "application/json"
+          ]
+        ],
+        "bodyText": "{\"results\":[{\"name\":\"monolog\\/monolog\",\"description\":\"Sends your logs to files, sockets, inboxes, databases and various web services\",\"url\":\"https:\\/\\/packagist.org\\/packages\\/monolog\\/monolog\",\"repository\":\"https:\\/\\/github.com\\/Seldaek\\/monolog\",\"downloads\":1188504182,\"favers\":22261},{\"name\":\"symfony\\/monolog-bundle\",\"description\":\"Symfony MonologBundle\",\"url\":\"https:\\/\\/packagist.org\\/packages\\/symfony\\/monolog-bundle\",\"repository\":\"https:\\/\\/github.com\\/symfony\\/monolog-bundle\",\"downloads\":303627581,\"favers\":2927},{\"name\":\"symfony\\/monolog-bridge\",\"description\":\"Provides integration for Monolog with various Symfony components\",\"url\":\"https:\\/\\/packagist.org\\/packages\\/symfony\\/monolog-bridge\",\"repository\":\"https:\\/\\/github.com\\/symfony\\/monolog-bridge\",\"downloads\":246063629,\"favers\":2582}],\"total\":1232,\"next\":\"https:\\/\\/packagist.org\\/search.json?q=monolog\\u0026page=2\\u0026per_page=3\"}",
+        "bodyB64": null
+      }
+    }
+  ]
+}

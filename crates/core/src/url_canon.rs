@@ -3,21 +3,41 @@
 //! `engines.base.host_matches` and `engines.yahoo.resolve_yahoo_url`).
 
 use percent_encoding::percent_decode_str;
+use std::borrow::Cow;
 use url::Url;
 
-/// The URL to emit: scheme-relative `//x` gets `https:`, the fragment and
-/// trailing slashes are dropped. Nothing else changes.
+/// Page and document cache identity. Fragments select a view of the same
+/// response, while the scheme, path (including a trailing slash) and query matter.
+pub fn canonical_cache_key(url: &str) -> String {
+    let trimmed = url.trim();
+    match Url::parse(trimmed) {
+        Ok(mut parsed) => {
+            parsed.set_fragment(None);
+            parsed.into()
+        }
+        Err(_) => trimmed.to_owned(),
+    }
+}
+
+/// The page URL to emit: scheme-relative `//x` gets `https:`, the fragment
+/// and trailing path slashes are dropped. Preserve query values verbatim.
 pub fn normalize_url(url: &str) -> String {
+    normalized_page(url).into_owned()
+}
+
+fn normalized_page(url: &str) -> Cow<'_, str> {
     let url = url.trim();
-    let owned;
-    let url = if url.starts_with("//") {
-        owned = format!("https:{url}");
-        owned.as_str()
+    let page = url.split_once('#').map_or(url, |(page, _)| page);
+    let page = if page.contains('?') {
+        page
     } else {
-        url
+        page.trim_end_matches('/')
     };
-    let no_frag = url.split_once('#').map_or(url, |(a, _)| a);
-    no_frag.trim_end_matches('/').to_owned()
+    if page.starts_with("//") {
+        Cow::Owned(format!("https:{page}"))
+    } else {
+        Cow::Borrowed(page)
+    }
 }
 
 /// Identity of a page for rank fusion — a key, never a URL to emit.
@@ -26,16 +46,18 @@ pub fn normalize_url(url: &str) -> String {
 /// host case, a default port, the fragment, a trailing slash. Keeps the
 /// query (tracking parameters included) and does not fold ccTLDs.
 pub fn url_key(url: &str) -> String {
-    let normalized = normalize_url(url);
+    let normalized = normalized_page(url);
     let Ok(parsed) = Url::parse(&normalized) else {
-        return normalized;
+        return normalized.into_owned();
     };
     let Some(host) = parsed.host_str().filter(|h| !h.is_empty()) else {
-        return normalized;
+        return normalized.into_owned();
     };
     let host = host.to_ascii_lowercase();
     let mut key = host.strip_prefix("www.").unwrap_or(&host).to_owned();
-    if let Some(port) = parsed.port().filter(|p| *p != 80 && *p != 443) {
+    // Url already removes the scheme's default port, but e.g. HTTPS on 80
+    // addresses a distinct endpoint.
+    if let Some(port) = parsed.port() {
         key.push_str(&format!(":{port}"));
     }
     key.push_str(parsed.path().trim_end_matches('/'));
@@ -49,12 +71,12 @@ pub fn url_key(url: &str) -> String {
 /// Lower-cased host of an absolute URL (`""` when there is none).
 pub fn host_of(url: &str) -> String {
     let url = url.trim();
-    let candidate = if url.starts_with("//") {
-        format!("https:{url}")
+    let parsed = if url.starts_with("//") {
+        Url::parse(&format!("https:{url}"))
     } else {
-        url.to_owned()
+        Url::parse(url)
     };
-    Url::parse(&candidate)
+    parsed
         .ok()
         .and_then(|u| u.host_str().map(str::to_ascii_lowercase))
         .unwrap_or_default()
@@ -78,13 +100,13 @@ pub fn canonical_host(url: &str) -> String {
 
 /// `host` equals one of `suffixes` or is a subdomain of one.
 pub fn host_matches(host: &str, suffixes: &[&str]) -> bool {
-    let host = host.trim_end_matches('.').to_ascii_lowercase();
+    let host = host.trim_end_matches('.').as_bytes();
     suffixes.iter().any(|s| {
-        let s = s.trim_start_matches('.').to_ascii_lowercase();
-        host == s
-            || (host.len() > s.len()
-                && host.ends_with(&s)
-                && host.as_bytes()[host.len() - s.len() - 1] == b'.')
+        let suffix = s.trim_start_matches('.').as_bytes();
+        let Some(start) = host.len().checked_sub(suffix.len()) else {
+            return false;
+        };
+        (start == 0 || host[start - 1] == b'.') && host[start..].eq_ignore_ascii_case(suffix)
     })
 }
 

@@ -19,10 +19,10 @@
 use crate::coherence::{is_witness, looks_like_decoy};
 use crate::filters::{self, Drops, Filters, HostClass};
 use crate::plan::Seat;
-use crate::rank::{Weighting, fuse};
+use crate::rank::{Weighting, fuse_buckets};
 use fsm_core::dates::extract_date_hint;
 use fsm_core::ext::w1a::wall_reason;
-use fsm_core::url_canon::{normalize_url, resolve_yahoo_url};
+use fsm_core::url_canon::resolve_yahoo_url;
 use fsm_core::{CancellationToken, Config, Freshness, FsmError, Hit, HitKind, SrcCx, SrcOutput};
 use futures::FutureExt;
 use futures::future::BoxFuture;
@@ -63,10 +63,14 @@ pub struct Deadlines {
 }
 
 impl Deadlines {
+    pub fn configured(cfg: &Config) -> Duration {
+        Duration::from_secs_f64(cfg.search_deadline_s.clamp(0.5, 120.0))
+    }
+
     /// The spec's timings, the hard deadline capped by `budget` (what is left
     /// of the caller's own deadline).
     pub fn new(cfg: &Config, budget: Duration) -> Self {
-        let hard = Duration::from_secs_f64(cfg.search_deadline_s.clamp(0.5, 120.0)).min(budget);
+        let hard = Self::configured(cfg).min(budget);
         Self {
             hedge_after: HEDGE_AFTER,
             stagger: HEDGE_STAGGER,
@@ -231,7 +235,7 @@ pub struct Ctx<'a> {
 impl Ctx<'_> {
     /// Results requested from (and kept per) source: enough candidates for
     /// fusion and dedup backfill, never more than [`MAX_LIMIT`].
-    fn per_source(&self) -> usize {
+    pub(crate) fn per_source(&self) -> usize {
         self.limit
             .max(self.cfg.max_results_per_engine as usize)
             .clamp(1, MAX_LIMIT)
@@ -240,7 +244,7 @@ impl Ctx<'_> {
     /// Which search op to call on `seat`: `"recent"` when freshness is set and
     /// the source declares a `recent` search-by-date op (e.g. `hackernews.recent`)
     /// while `search` has no `freshness`/`timespan` param.
-    fn search_op_name<'s>(&self, seat: &'s Seat) -> &'s str {
+    fn search_op_name(&self, seat: &Seat) -> &'static str {
         let decl = seat.src.decl();
         if self.freshness.is_some()
             && let Some(search_op) = decl.op("search")
@@ -262,72 +266,58 @@ impl Ctx<'_> {
     pub fn params(&self, seat: &Seat) -> Value {
         let mut p = Map::new();
         p.insert("query".into(), json!(self.query));
-        let want = self.per_source() as f64;
         let op_name = self.search_op_name(seat);
-        match seat.src.decl().op(op_name) {
-            Some(op) if !op.params.is_empty() => {
-                if let Some(lp) = op.params.iter().find(|p| p.name == "limit") {
-                    let mut v = want;
-                    if let Some(max) = lp.max {
-                        v = v.min(max);
-                    }
-                    if let Some(min) = lp.min {
-                        v = v.max(min);
-                    }
-                    p.insert("limit".into(), json!(v.round() as i64));
-                }
-                if let Some(lang) = &self.lang
-                    && let Some(lp) = op.params.iter().find(|p| p.name == "lang")
-                    && lp
+        let decl = seat.src.decl();
+        if let Some(limit) = decl.result_limit(op_name, self.per_source() as u32) {
+            p.insert("limit".into(), json!(limit));
+        }
+        if let Some(op) = decl.op(op_name) {
+            if let Some(lang) = self.lang.as_deref()
+                && let Some(lp) = op.param("lang")
+                && let Some(tag) =
+                    crate::locale::source_language(&seat.id, lang, lp.enum_values.as_deref())
+            {
+                p.insert("lang".into(), json!(tag));
+            }
+            if let Some(fresh) = self.freshness {
+                if let Some(tp) = op.param("timespan") {
+                    let ts = match fresh {
+                        Freshness::Day => "1d",
+                        Freshness::Week => "1w",
+                        Freshness::Month => "1m",
+                        _ => "12m",
+                    };
+                    if tp
                         .enum_values
                         .as_ref()
-                        .is_none_or(|ev| ev.iter().any(|v| v == lang))
-                {
-                    p.insert("lang".into(), json!(lang));
-                }
-                if let Some(fresh) = self.freshness {
-                    if let Some(tp) = op.params.iter().find(|p| p.name == "timespan") {
-                        let ts = match fresh {
-                            Freshness::Day => "1d",
-                            Freshness::Week => "1w",
-                            Freshness::Month => "1m",
-                            _ => "12m",
-                        };
-                        if tp
-                            .enum_values
-                            .as_ref()
-                            .is_none_or(|ev| ev.iter().any(|v| v == ts))
-                        {
-                            p.insert("timespan".into(), json!(ts));
-                        }
-                    }
-                    if let Some(fp) = op.params.iter().find(|p| p.name == "freshness") {
-                        let val = if fp.doc.contains("interval=") {
-                            match fresh {
-                                Freshness::Day => r#"interval="4""#,
-                                Freshness::Week => r#"interval="7""#,
-                                _ => r#"interval="9""#,
-                            }
-                        } else {
-                            match fresh {
-                                Freshness::Day => "day",
-                                Freshness::Week => "week",
-                                Freshness::Month => "month",
-                                _ => "year",
-                            }
-                        };
-                        if fp
-                            .enum_values
-                            .as_ref()
-                            .is_none_or(|ev| ev.iter().any(|v| v == val))
-                        {
-                            p.insert("freshness".into(), json!(val));
-                        }
+                        .is_none_or(|ev| ev.iter().any(|v| v == ts))
+                    {
+                        p.insert("timespan".into(), json!(ts));
                     }
                 }
-            }
-            _ => {
-                p.insert("limit".into(), json!(want as i64));
+                if let Some(fp) = op.param("freshness") {
+                    let val = if fp.doc.contains("interval=") {
+                        match fresh {
+                            Freshness::Day => r#"interval="4""#,
+                            Freshness::Week => r#"interval="7""#,
+                            _ => r#"interval="9""#,
+                        }
+                    } else {
+                        match fresh {
+                            Freshness::Day => "day",
+                            Freshness::Week => "week",
+                            Freshness::Month => "month",
+                            _ => "year",
+                        }
+                    };
+                    if fp
+                        .enum_values
+                        .as_ref()
+                        .is_none_or(|ev| ev.iter().any(|v| v == val))
+                    {
+                        p.insert("freshness".into(), json!(val));
+                    }
+                }
             }
         }
         Value::Object(p)
@@ -341,8 +331,8 @@ impl Ctx<'_> {
     ) -> BoxFuture<'static, Result<SrcOutput, FsmError>> {
         let src = Arc::clone(&seat.src);
         let id = seat.id.clone();
-        let op_name = self.search_op_name(seat).to_owned();
-        let params = self.params(seat);
+        let (op_name, params) = crate::plan::direct_lookup(src.decl(), self.query)
+            .unwrap_or_else(|| (self.search_op_name(seat), self.params(seat)));
         let mut scx = SrcCx::from_config(self.cfg, cancel, timeout);
         scx.lang = self.lang.clone();
         scx.freshness = self.freshness;
@@ -352,7 +342,7 @@ impl Ctx<'_> {
             scx.api_key = self.cfg.api_key(env).map(str::to_owned);
         }
         Box::pin(async move {
-            match AssertUnwindSafe(src.call(&op_name, params, &scx))
+            match AssertUnwindSafe(src.call(op_name, params, &scx))
                 .catch_unwind()
                 .await
             {
@@ -373,31 +363,14 @@ impl Ctx<'_> {
     /// label dates (extracting EN+CJK hints from snippets when missing), then
     /// apply the request's filters and the per-source cap.
     pub fn prepare(&self, seat: &Seat, out: SrcOutput) -> (Vec<Hit>, usize, Drops) {
-        let mut clean = Vec::new();
-        for mut h in to_hits(out, &seat.id) {
-            let Some(url) = resolve_yahoo_url(&h.url) else {
-                continue;
-            };
-            let url = unwrap_bing_news_redirect(&url);
-            h.url = normalize_url(&url);
-            if h.url.is_empty() {
-                continue;
-            }
-            if h.source.is_empty() {
-                h.source = seat.id.clone();
-            }
-            label_date(&mut h, self.today);
-            clean.push(h);
-        }
-        let raw = clean.len();
-        let class = if seat.guarded && !seat.native {
-            self.host_class
-        } else {
-            None
-        };
-        let (mut kept, drops) = filters::apply(clean, &self.filters, class, self.today);
-        kept.truncate(self.per_source());
-        (kept, raw, drops)
+        prepare_hits(
+            seat,
+            out,
+            &self.filters,
+            self.host_class,
+            self.today,
+            self.per_source(),
+        )
     }
 
     fn suspect(&self, seat: &Seat, hits: &[Hit]) -> bool {
@@ -405,17 +378,51 @@ impl Ctx<'_> {
     }
 
     fn quorum(&self, lanes: &[Option<Lane>]) -> bool {
-        let settled = lanes.iter().flatten();
-        let usable: Vec<(String, Vec<Hit>)> = settled
-            .clone()
-            .filter(|l| l.usable())
-            .map(|l| match &l.outcome {
-                Outcome::Answered { hits, .. } => (l.seat.id.clone(), hits.clone()),
-                _ => unreachable!("usable() implies Answered"),
-            })
-            .collect();
-        usable.len() >= QUORUM && fuse(&usable, self.weighting, self.limit).len() == self.limit
+        let usable = lanes.iter().flatten().filter_map(|l| match &l.outcome {
+            Outcome::Answered {
+                hits,
+                suspect: false,
+                ..
+            } if !hits.is_empty() => Some((l.seat.id.as_str(), hits.as_slice())),
+            _ => None,
+        });
+        usable.clone().map(|(_, hits)| hits.len()).sum::<usize>() >= self.limit
+            && fuse_buckets(usable, self.weighting, self.limit).len() == self.limit
     }
+}
+
+/// Use the same publisher URL and date for filtering both the main results
+/// and signed-in agent results, including those merged in the background.
+pub(crate) fn prepare_hits(
+    seat: &Seat,
+    out: SrcOutput,
+    filters: &Filters,
+    host_class: Option<HostClass>,
+    today: jiff::civil::Date,
+    per_source: usize,
+) -> (Vec<Hit>, usize, Drops) {
+    let mut hits = to_hits(out, &seat.id);
+    hits.retain_mut(|h| {
+        let Some(url) = resolve_yahoo_url(&h.url) else {
+            return false;
+        };
+        // Keep structured anchors until fusion. It normalizes the final URL
+        // and knows whether a fragment identifies a record within a page.
+        h.url = unwrap_bing_news_redirect(&url);
+        if h.url.is_empty() || h.url.starts_with('#') {
+            return false;
+        }
+        if h.source.is_empty() {
+            h.source.clone_from(&seat.id);
+        }
+        label_date(h, today);
+        true
+    });
+    let raw = hits.len();
+    let class = host_class.filter(|_| seat.guarded && !seat.native);
+    let (mut kept, drops) = filters::apply(hits, filters, class, today);
+    kept.truncate(per_source);
+    (kept, raw, drops)
 }
 
 fn panic_message(p: &(dyn std::any::Any + Send)) -> String {
@@ -477,13 +484,6 @@ fn label_date(h: &mut Hit, today: jiff::civil::Date) {
     }
 }
 
-fn str_field<'v>(v: &'v Value, keys: &[&str]) -> Option<&'v str> {
-    keys.iter()
-        .find_map(|k| v.get(*k).and_then(Value::as_str))
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-}
-
 /// Truncate on a char boundary.
 fn clip(s: &str, max: usize) -> String {
     match s.char_indices().nth(max) {
@@ -501,45 +501,27 @@ pub fn to_hits(out: SrcOutput, source: &str) -> Vec<Hit> {
         SrcOutput::Records { hits: Some(v), .. } => v,
         SrcOutput::Records { items, .. } => items
             .iter()
-            .filter_map(|it| {
-                let url = str_field(it, &["url", "link", "html_url", "href"])?;
-                let title = str_field(it, &["title", "name", "label"]).unwrap_or(url);
-                let mut h = Hit::new(title, url);
-                h.snippet = str_field(it, &["snippet", "description", "summary", "abstract"])
-                    .map(|s| clip(s, 500))
-                    .unwrap_or_default();
-                h.date = str_field(
-                    it,
-                    &[
-                        "date",
-                        "published",
-                        "publishedDate",
-                        "published_date",
-                        "updated",
-                        "modified",
-                    ],
-                )
-                .map(str::to_owned);
-                h.date_source = h.date.as_ref().map(|_| "api".to_owned());
-                h.source = source.to_owned();
-                h.kind = HitKind::Record;
-                Some(h)
+            .filter_map(|it| Hit::from_record(it, source, HitKind::Record))
+            .filter(|hit| !hit.url.is_empty())
+            .map(|mut hit| {
+                if let Some((end, _)) = hit.snippet.char_indices().nth(500) {
+                    hit.snippet.truncate(hit.snippet[..end].trim_end().len());
+                    hit.snippet.push('…');
+                }
+                hit
             })
             .collect(),
         SrcOutput::Works(works) => works
             .into_iter()
             .filter(|w| !w.url.trim().is_empty())
             .map(|w| {
-                let mut h = Hit::new(w.title.clone(), w.url.clone());
+                let mut h = Hit::new(w.title, w.url);
                 h.snippet = w
                     .abstract_text
                     .as_deref()
                     .map(|a| clip(a, 500))
                     .unwrap_or_default();
-                h.date = w
-                    .published_date
-                    .clone()
-                    .or_else(|| w.year.map(|y| y.to_string()));
+                h.date = w.published_date.or_else(|| w.year.map(|y| y.to_string()));
                 h.date_source = h.date.as_ref().map(|_| "api".to_owned());
                 h.source = source.to_owned();
                 h.kind = HitKind::Academic;
@@ -822,14 +804,6 @@ pub async fn race(
                 {
                     r.fire(HedgeWhy::Lost(id, how));
                 }
-                if grace_at.is_none()
-                    && r.usable() >= QUORUM
-                    && r.claimants_settled()
-                    && r.natives_ready(now, native_wait_at)
-                    && ctx.quorum(&r.settled)
-                {
-                    grace_at = Some((now + d.grace).min(r.hard_at));
-                }
                 if soft_passed && r.usable() >= 1 {
                     break Some(Cut::Soft);
                 }
@@ -847,14 +821,6 @@ pub async fn race(
                         break Some(Cut::Soft);
                     }
                 }
-                if grace_at.is_none()
-                    && r.usable() >= QUORUM
-                    && r.claimants_settled()
-                    && r.natives_ready(now, native_wait_at)
-                    && ctx.quorum(&r.settled)
-                {
-                    grace_at = Some((now + d.grace).min(r.hard_at));
-                }
                 if slow_check.is_some_and(|t| now >= t) {
                     slow_check = None;
                     if r.hedges == 0 && grace_at.is_none() && r.usable() < QUORUM {
@@ -867,7 +833,21 @@ pub async fn race(
                         r.fire(HedgeWhy::Stagger);
                     }
                 }
+                if wait_for_native.is_none_or(|t| now < t) {
+                    continue;
+                }
             }
+        }
+        // A completed race goes straight to the final merge. The slow and
+        // stagger timers alone cannot change an already measured quorum.
+        if !r.futs.is_empty()
+            && grace_at.is_none()
+            && r.usable() >= QUORUM
+            && r.claimants_settled()
+            && r.natives_ready(now, native_wait_at)
+            && ctx.quorum(&r.settled)
+        {
+            grace_at = Some((now + d.grace).min(r.hard_at));
         }
     };
     // Stop the stragglers: cancel their tokens before dropping their futures
@@ -938,10 +918,11 @@ pub fn merge(ctx: &Ctx<'_>, run: &Run) -> Merged {
             _ => None,
         })
         .collect();
-    let witness = answered
-        .iter()
-        .any(|(_, hits, suspect)| !suspect && is_witness(ctx.query, hits));
-    let mut buckets: Vec<(String, Vec<Hit>)> = Vec::new();
+    let witness = answered.iter().any(|(_, _, suspect)| *suspect)
+        && answered
+            .iter()
+            .any(|(_, hits, suspect)| !suspect && is_witness(ctx.query, hits));
+    let mut buckets = Vec::new();
     for (lane, hits, suspect) in answered {
         if suspect && witness {
             m.off_topic.push(lane.seat.id.clone());
@@ -953,7 +934,7 @@ pub fn merge(ctx: &Ctx<'_>, run: &Run) -> Merged {
         if lane.seat.guarded && !hits.is_empty() {
             m.standing += 1;
         }
-        buckets.push((lane.seat.id.clone(), hits.clone()));
+        buckets.push((lane.seat.id.as_str(), hits.as_slice()));
     }
     // A general engine cut by the grace window was not lost: the kernel
     // chose not to wait once the quorum was in. It still stands.
@@ -962,7 +943,7 @@ pub fn merge(ctx: &Ctx<'_>, run: &Run) -> Merged {
         .iter()
         .filter(|l| l.seat.guarded && matches!(l.outcome, Outcome::Cut(Cut::Grace)))
         .count();
-    m.results = fuse(&buckets, ctx.weighting, ctx.limit);
+    m.results = fuse_buckets(buckets, ctx.weighting, ctx.limit);
     m
 }
 

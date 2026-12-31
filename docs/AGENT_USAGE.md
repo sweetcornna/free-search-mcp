@@ -90,7 +90,7 @@ bundle from the latest GitHub Release.
   authoritative registry record.
 - **Catalog discovery (0 network)**: Pass `scope="catalog"` (e.g.
   `search({ query: "clinical trials", scope: "catalog" })`) to find source IDs,
-  parameters, and copy-ready `source.call` examples across 500+ sources and 18
+  parameters, and copy-ready `source.call` examples across 600+ sources and 18
   protocol adapters.
 - **Local FTS5 cache (0 network)**: Pass `scope="cache"` to search pages
   already fetched into `~/.cache/search-mcp/search-mcp.sqlite`.
@@ -117,7 +117,7 @@ work with `Promise.all` to save turns:
   `scholar.integrity` (Retraction Watch + Crossref + OpenAlex + scite + DOAJ),
   `scholar.cite`, plus discoverable `scholar.author`, `scholar.org`,
   `scholar.venue`, `scholar.grants`.
-- **500+ cataloged sources & 18 protocols**: `catalog.search(q)`,
+- **600+ cataloged sources & 18 protocols**: `catalog.search(q)`,
   `catalog.describe(id)`, `source.call("source.op", params)`,
   `source.protocol(kind, baseUrl, op, params)`.
 - **Raw public HTTP**: `web.request({ url, method?, headers?, query?, body? })`
@@ -159,7 +159,7 @@ You have access to the `search` MCP server exposing three keyless tools: `ask`,
 passages or sourced answers (no code). Use `search` for multi-engine discovery
 (`scope`: web, academic, news, code, docs, dataset, finance, security, gov,
 media, commerce, forum, reference), local FTS5 lookup (`scope="cache"`), and
-discovering 500+ sources and Host APIs (`scope="catalog"`). Use `exec`
+discovering 600+ sources and Host APIs (`scope="catalog"`). Use `exec`
 (QuickJS-NG JS with `Promise.all`) to read primary pages (`web.ask`,
 `web.fetch`, `web.fetchBatch`, `web.research`, `web.structured`), read
 documents (`doc.outline`, `doc.read`), run scholarly workflows (`scholar.work`,

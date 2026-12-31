@@ -1,0 +1,33 @@
+{
+  "version": 1,
+  "source": "gentoo_wiki",
+  "op": "search",
+  "recordedAt": "2026-12-31T09:23:54Z",
+  "exchanges": [
+    {
+      "request": {
+        "method": "GET",
+        "url": "https://wiki.gentoo.org/api.php?action=query&list=search&srsearch=Portage&srlimit=2&format=json",
+        "headersSubset": {
+          "accept": "application/json"
+        },
+        "bodySha256": null
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "content-type",
+            "application/json; charset=utf-8"
+          ],
+          [
+            "cache-control",
+            "private, must-revalidate, max-age=0"
+          ]
+        ],
+        "bodyText": "{\"batchcomplete\":\"\",\"continue\":{\"sroffset\":2,\"continue\":\"-||\"},\"query\":{\"searchinfo\":{\"totalhits\":184},\"search\":[{\"ns\":0,\"title\":\"Portage/Help/Upgrading Portage\",\"pageid\":294229,\"size\":6456,\"wordcount\":879,\"snippet\":\"<span class=\\\"searchmatch\\\">Portage</span> is Gentoo&#039;s main package manager.\\nFor many years, <span class=\\\"searchmatch\\\">Portage</span> would always recommend updating itself before anything else. This ended up \\n\",\"timestamp\":\"2025-04-21T02:52:35Z\"},{\"ns\":0,\"title\":\"Selected-packages set (Portage)/en\",\"pageid\":341043,\"size\":2493,\"wordcount\":352,\"snippet\":\"{{Confused|World set (<span class=\\\"searchmatch\\\">Portage</span>)}}\\n...the user-selected &quot;world&quot; packages that are listed in the {{path|/var/lib/<span class=\\\"searchmatch\\\">portage</span>/world}} file.]] The selected-packages set is colloquially referred to as th\\n\",\"timestamp\":\"2026-07-02T13:16:08Z\"}]}}",
+        "bodyB64": null
+      }
+    }
+  ]
+}

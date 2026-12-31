@@ -78,22 +78,29 @@ pub fn build_registry_for_transport(
 /// Apply per-source GCRA rate limits from the registry onto an [`HttpClient`].
 pub fn configure_rate_limits(http: &HttpClient, reg: &Registry, cfg: &Config) {
     let limits = http.rate_limits();
+    let mut buckets = std::collections::HashMap::new();
     for src in reg.all() {
         let decl = src.decl();
         if decl.transport == TransportProfile::Local {
             continue;
         }
-        let key = decl
-            .limits
-            .host_bucket
-            .as_deref()
-            .filter(|k| !k.trim().is_empty())
-            .unwrap_or(decl.id.as_str());
-        if decl.limits.rps.is_finite() && decl.limits.rps > 0.0 {
-            limits.configure(key, decl.limits.rps, decl.limits.burst.max(1));
+        let key = decl.rate_bucket();
+        let (rps, burst) = if decl.limits.rps.is_finite() && decl.limits.rps > 0.0 {
+            (decl.limits.rps, decl.limits.burst.max(1))
         } else if cfg.rate_limit_rpm > 0 {
-            limits.configure_per_minute(key, f64::from(cfg.rate_limit_rpm), None);
-        }
+            // Same defaults as Bucket::per_minute: a full minute's burst.
+            (f64::from(cfg.rate_limit_rpm) / 60.0, cfg.rate_limit_rpm)
+        } else {
+            continue;
+        };
+        // Sources sharing a host bucket must respect every declaration,
+        // regardless of registration order. Unshared source IDs are unique.
+        let (rate, capacity) = buckets.entry(key).or_insert((rps, burst));
+        *rate = rate.min(rps);
+        *capacity = (*capacity).min(burst);
+    }
+    for (key, (rps, burst)) in buckets {
+        limits.configure(key, rps, burst);
     }
 }
 

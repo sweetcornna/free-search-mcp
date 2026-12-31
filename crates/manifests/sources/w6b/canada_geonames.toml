@@ -1,0 +1,44 @@
+id = "canada_geonames"
+name = "Canadian Geographical Names Database"
+summary = "Natural Resources Canada place names with official status, geographic feature type, map sheets and coordinates."
+aliases = ["cgndb", "geogratis", "canadian place names", "加拿大地名"]
+home_url = "https://geonames.nrcan.gc.ca/"
+tier = 2
+scopes = ["reference.geo", "gov"]
+caps = ["search"]
+transport = "plain"
+pool_role = "scope_only"
+limits = { rps = 1.0, burst = 2, concurrency = 2, timeout_ms = 8000, cache_ttl_s = 86400 }
+
+[op.search]
+summary = "Search the Canadian geographical names register for a place or geographic feature."
+method = "GET"
+url = "https://geogratis.gc.ca/services/geoname/en/geonames.json"
+headers = { Accept = "application/json" }
+response = "json"
+returns = "records"
+examples = ['source.call("canada_geonames.search", { query: "Toronto", limit: 2 })']
+probe = { params = { query = "Toronto", limit = 2 }, min_results = 1, fixture = "fixtures/w6b/canada_geonames/search/default.json" }
+
+[op.search.params]
+query = { type = "string", required = true, to = "q", doc = "Canadian place or feature name" }
+limit = { type = "int", default = 10, min = 1, max = 50, to = "num", doc = "Maximum place names" }
+
+[op.search.map]
+items = '''(.items // [])[] | select(.id and (.name | first_str)) | {
+  id: .id,
+  title: .name,
+  location: .location,
+  featureType: .concise.code,
+  status: .status.code,
+  latitude: .latitude,
+  longitude: .longitude,
+  mapSheets: .map,
+  decisionDate: (.decision | parse_date),
+  url: ("https://geonames.nrcan.gc.ca/search-place-names/unique?id=" + .id)
+}'''
+hit = '''{
+  title: .title,
+  url: .url,
+  snippet: ([.location, .featureType, .status, (if .latitude and .longitude then ((.latitude | tostring) + ", " + (.longitude | tostring)) else null end)] | map(first_str // empty) | join(" · "))
+}'''

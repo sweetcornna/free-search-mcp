@@ -1,0 +1,33 @@
+{
+  "version": 1,
+  "source": "wikisource_ja",
+  "op": "search",
+  "recordedAt": "2026-12-31T09:24:03Z",
+  "exchanges": [
+    {
+      "request": {
+        "method": "GET",
+        "url": "https://ja.wikisource.org/w/api.php?action=query&list=search&srsearch=%E6%97%A5%E6%9C%AC%E5%9B%BD%E6%86%B2%E6%B3%95&srlimit=2&format=json",
+        "headersSubset": {
+          "accept": "application/json"
+        },
+        "bodySha256": null
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "cache-control",
+            "private, must-revalidate, max-age=0"
+          ],
+          [
+            "content-type",
+            "application/json; charset=utf-8"
+          ]
+        ],
+        "bodyText": "{\"batchcomplete\":\"\",\"continue\":{\"sroffset\":2,\"continue\":\"-||\"},\"query\":{\"searchinfo\":{\"totalhits\":5167},\"search\":[{\"ns\":0,\"title\":\"日本國憲法\",\"pageid\":1,\"size\":64229,\"wordcount\":17531,\"snippet\":\"← 大<span class=\\\"searchmatch\\\">日本</span>帝國<span class=\\\"searchmatch\\\">憲󠄁法</span> <span class=\\\"searchmatch\\\">日本</span>國<span class=\\\"searchmatch\\\">憲󠄁法</span> 1947年 書誌情報 関連ポータル：<span class=\\\"searchmatch\\\">日本</span>の<span class=\\\"searchmatch\\\">憲法</span> 姉妹プロジェクト：Wikipediaの記事, Commonsギャラリ, テキスト, データ項目 <span class=\\\"searchmatch\\\">日本</span>國<span class=\\\"searchmatch\\\">憲󠄁法</span>（にほんこくけんぽう） 公布：1946年11月3日 施行：1947年5月3日 朕󠄁は、<span class=\\\"searchmatch\\\">日本</span>\",\"timestamp\":\"2025-12-26T17:47:56Z\"},{\"ns\":0,\"title\":\"憲法制定の経過に関する小委員会報告書/日本国憲法制定経過年表\",\"pageid\":22940,\"size\":44638,\"wordcount\":348,\"snippet\":\"<span class=\\\"searchmatch\\\">日本国</span><span class=\\\"searchmatch\\\">憲法</span>制定経過年表 <span class=\\\"searchmatch\\\">憲法</span>制定の経過に関する小委員会 1961年 書誌情報 関連ポータル：<span class=\\\"searchmatch\\\">憲法</span> 姉妹プロジェクト：Wikipediaの記事 ウィキペディアには、<span class=\\\"searchmatch\\\">憲法</span>制定の経過に関する小委員会報告書/<span class=\\\"searchmatch\\\">日本国</span><span class=\\\"searchmatch\\\">憲法</span>制定経過年表に関連する記事があります。 <span class=\\\"searchmatch\\\">日本国</span><span class=\\\"searchmatch\\\">憲法</span>制定経過年表 （にほんこく けんぽう せいてい\",\"timestamp\":\"2023-01-30T01:07:18Z\"}]}}",
+        "bodyB64": null
+      }
+    }
+  ]
+}

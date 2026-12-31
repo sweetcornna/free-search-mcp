@@ -6,14 +6,16 @@
 //! - `claude-code` (spawns `claude -p --output-format json` in isolated process group)
 //! - `codex` (spawns `codex exec --json` in isolated process group)
 
-use crate::fast::{FastConfig, now_utc_rfc3339, run_fast_ask};
+use crate::fast::{FastConfig, cited_date_note, run_fast_ask, search_request, sub_call_cx};
 use crate::keystore;
 use crate::oauth::find_on_path;
 use fsm_core::text::smart_truncate;
+use fsm_core::url_canon::url_key;
 use fsm_core::{
     AskOpts, AskResponse, AskSource, CallCx, Config, DocApi, FetchApi, FetchOpts, FetchOutcome,
-    FsmError, PageResult, Registry, SearchAgentSummary, SearchApi, SearchRequest, SearchResponse,
+    FsmError, PageResult, Registry, SearchAgentSummary, SearchApi, SearchResponse,
 };
+use futures::future::join_all;
 use regex::Regex;
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -319,9 +321,9 @@ pub fn build_evidence(
     date_note: Option<&str>,
     max_chars: usize,
 ) -> String {
-    let mut by_url: BTreeMap<&str, &PageResult> = BTreeMap::new();
+    let mut by_url = HashMap::new();
     for p in pages {
-        by_url.insert(p.url.as_str(), p);
+        by_url.insert(url_key(&p.url), p);
     }
 
     let mut out = format!("Question: {}\n\nSources:\n", one_line(question));
@@ -329,13 +331,16 @@ pub fn build_evidence(
     let mut idx = 0usize;
 
     for hit in hits {
+        let key = url_key(&hit.url);
+        let page = by_url.get(&key).copied();
+        if !key.is_empty() && !used_urls.insert(key) {
+            continue;
+        }
         idx += 1;
-        used_urls.insert(hit.url.as_str());
-        let page = by_url.get(hit.url.as_str()).copied();
         append_page_block(&mut out, idx, Some(hit), page, max_chars);
     }
     for page in pages {
-        if used_urls.contains(page.url.as_str()) {
+        if !used_urls.insert(url_key(&page.url)) {
             continue;
         }
         idx += 1;
@@ -379,7 +384,7 @@ fn append_page_block(
                 .filter(|s| !s.trim().is_empty())
         });
     if let Some(d) = pub_date {
-        out.push_str(&format!("page published: {}\n", one_line(d)));
+        out.push_str(&format!("page published: {}\n", sealed(&one_line(d))));
     } else {
         out.push_str("page published: undated\n");
     }
@@ -392,11 +397,11 @@ fn append_page_block(
                 .unwrap_or_default();
             out.push_str(&format!(
                 "this copy was read {}{age_part}\n",
-                one_line(&p.retrieved_at)
+                sealed(&one_line(&p.retrieved_at))
             ));
         }
         if let Some(site) = p.sitename.as_deref().filter(|s| !s.trim().is_empty()) {
-            out.push_str(&format!("kind of site: {}\n", one_line(site)));
+            out.push_str(&format!("kind of site: {}\n", sealed(&one_line(site))));
         }
     }
     if let Some(h) = hit
@@ -518,6 +523,17 @@ fn anthropic_tools_schema() -> Value {
     ])
 }
 
+/// One ask's search constraints and shared budget, including follow-up tools.
+#[derive(Clone, Copy)]
+struct AgentTools<'a> {
+    search: &'a dyn SearchApi,
+    fetch: &'a dyn FetchApi,
+    doc: &'a dyn DocApi,
+    max_source_chars: usize,
+    opts: &'a AskOpts,
+    cx: &'a CallCx,
+}
+
 /// Run an inner agent tool call. `read_doc` strictly permits ONLY `http://` or `https://`
 /// URLs (never local files!), matching `agent.py`.
 pub async fn run_inner_tool(
@@ -529,6 +545,27 @@ pub async fn run_inner_tool(
     max_source_chars: usize,
     cx: &CallCx,
 ) -> (String, Vec<AskSource>) {
+    let tools = AgentTools {
+        search: search.as_ref(),
+        fetch: fetch.as_ref(),
+        doc: doc.as_ref(),
+        max_source_chars,
+        opts: &AskOpts::default(),
+        cx,
+    };
+    run_tool(name, args, tools).await
+}
+
+async fn run_tool(name: &str, args: &Value, tools: AgentTools<'_>) -> (String, Vec<AskSource>) {
+    let AgentTools {
+        search,
+        fetch,
+        doc,
+        max_source_chars,
+        opts,
+        cx,
+    } = tools;
+    let filters = fsm_search::filters::Filters::new(&opts.domains, opts.freshness);
     match name {
         "search" => {
             let query = args
@@ -544,23 +581,24 @@ pub async fn run_inner_tool(
                 .and_then(Value::as_u64)
                 .map(|n| n.clamp(1, 10) as u32)
                 .unwrap_or(5);
-            let mut req = SearchRequest::new(query);
-            req.limit = limit;
+            let req = search_request(query, opts, limit);
             match search.search(req, cx).await {
                 Ok(resp) => {
                     let mut lines = Vec::new();
                     let mut cited = Vec::new();
                     for (i, h) in resp.results.iter().enumerate() {
-                        let date = h.date.as_deref().unwrap_or("undated");
+                        let date = sealed(&one_line(h.date.as_deref().unwrap_or("undated")));
                         lines.push(format!(
                             "{}. {} <{}> ({date})\n   {}",
                             i + 1,
-                            one_line(&h.title),
-                            h.url,
+                            sealed(&one_line(&h.title)),
+                            escape_attr(&h.url),
                             sealed(&one_line(&h.snippet))
                         ));
                         let mut s = AskSource::new(&h.title, &h.url);
                         s.date = h.date.clone();
+                        s.source = (!h.source.is_empty()).then(|| h.source.clone());
+                        s.cache_age_s = resp.cache_age_s;
                         cited.push(s);
                     }
                     if lines.is_empty() {
@@ -582,14 +620,33 @@ pub async fn run_inner_tool(
                     Vec::new(),
                 );
             }
+            if !filters.allows_url(url) {
+                return (
+                    "Error: URL excluded by the requested domains".to_owned(),
+                    Vec::new(),
+                );
+            }
             match fetch.fetch(url, FetchOpts::default(), cx).await {
+                Ok(FetchOutcome::Page(p)) if !filters.allows_url(&p.url) => (
+                    "Error: redirect excluded by the requested domains".to_owned(),
+                    Vec::new(),
+                ),
                 Ok(FetchOutcome::Page(p)) => {
+                    if filters.outside_window(
+                        p.published_date.as_deref(),
+                        jiff::ZonedDateTime::now().date(),
+                    ) {
+                        return (
+                            "Error: page outside the requested freshness window".to_owned(),
+                            Vec::new(),
+                        );
+                    }
                     let (cut, trunc) = smart_truncate(&p.content, max_source_chars.max(500));
                     let mut text = format!(
                         "<page url=\"{}\" title=\"{}\">\npage published: {}\n\n{}",
                         escape_attr(&p.url),
                         escape_attr(&one_line(&p.title)),
-                        p.published_date.as_deref().unwrap_or("undated"),
+                        sealed(&one_line(p.published_date.as_deref().unwrap_or("undated"))),
                         sealed(&cut)
                     );
                     if trunc {
@@ -619,6 +676,12 @@ pub async fn run_inner_tool(
                     Vec::new(),
                 );
             }
+            if !filters.allows_url(url) {
+                return (
+                    "Error: URL excluded by the requested domains".to_owned(),
+                    Vec::new(),
+                );
+            }
             let start = args
                 .get("start")
                 .and_then(Value::as_u64)
@@ -631,8 +694,15 @@ pub async fn run_inner_tool(
                 .or(Some(max_source_chars.max(500)));
             match doc.read(url, start, len, cx).await {
                 Ok(slice) => {
+                    let url = slice.final_url.as_deref().unwrap_or(url);
+                    if !filters.allows_url(url) {
+                        return (
+                            "Error: redirect excluded by the requested domains".to_owned(),
+                            Vec::new(),
+                        );
+                    }
                     let (cut, _) = smart_truncate(&slice.content, max_source_chars.max(500));
-                    let title = slice.title.clone().unwrap_or_else(|| url.to_owned());
+                    let title = slice.title.unwrap_or_else(|| url.to_owned());
                     let text = format!(
                         "<page url=\"{}\" title=\"{}\">\n{}\n</page>",
                         escape_attr(url),
@@ -695,20 +765,34 @@ struct AgentRunResult {
     extra_sources: Vec<AskSource>,
 }
 
-async fn run_api_backend(
+async fn run_backend(
     cfg: &Config,
     evidence: &str,
-    search: &Arc<dyn SearchApi>,
-    fetch: &Arc<dyn FetchApi>,
-    doc: &Arc<dyn DocApi>,
-    cx: &CallCx,
+    tools: AgentTools<'_>,
 ) -> Result<AgentRunResult, String> {
+    let cx = tools.cx;
+    let timeout = cx.remaining();
+    if timeout.is_zero() || cx.cancel.is_cancelled() {
+        return Err("answer agent timed out before calling the model".to_owned());
+    }
+    if !cfg.agent_backend.trim().eq_ignore_ascii_case("api") {
+        return run_cli_backend(cfg, evidence, cx).await;
+    }
     let proto = cfg.agent_api_protocol.trim().to_ascii_lowercase();
     let http = build_agent_api_http_client(&cfg.agent_api_base_url);
-    if proto == "anthropic" {
-        run_anthropic_loop(&http, cfg, evidence, search, fetch, doc, cx).await
-    } else {
-        run_openai_loop(&http, cfg, evidence, search, fetch, doc, cx).await
+    let request = async {
+        if proto == "anthropic" {
+            run_anthropic_loop(&http, cfg, evidence, tools).await
+        } else {
+            run_openai_loop(&http, cfg, evidence, tools).await
+        }
+    };
+    tokio::select! {
+        biased;
+        () = cx.cancel.cancelled() => Err("answer agent cancelled".to_owned()),
+        res = tokio::time::timeout_at(cx.deadline.into(), request) => {
+            res.map_err(|_| format!("answer agent timed out after {:.1}s", timeout.as_secs_f64()))?
+        }
     }
 }
 
@@ -716,11 +800,9 @@ async fn run_openai_loop(
     http: &reqwest::Client,
     cfg: &Config,
     evidence: &str,
-    search: &Arc<dyn SearchApi>,
-    fetch: &Arc<dyn FetchApi>,
-    doc: &Arc<dyn DocApi>,
-    cx: &CallCx,
+    context: AgentTools<'_>,
 ) -> Result<AgentRunResult, String> {
+    let cx = context.cx;
     let endpoint = format!(
         "{}/chat/completions",
         cfg.agent_api_base_url.trim_end_matches('/')
@@ -865,29 +947,21 @@ async fn run_openai_loop(
             "tool_calls": normalized_calls,
         }));
 
-        for (id, name, parsed_args) in exec_plan {
-            let tool_text = match parsed_args {
-                Ok(a) => {
-                    let (txt, srcs) = run_inner_tool(
-                        &name,
-                        &a,
-                        search,
-                        fetch,
-                        doc,
-                        cfg.agent_max_source_chars,
-                        cx,
-                    )
-                    .await;
-                    extra_sources.extend(srcs);
-                    txt
-                }
-                Err(err) => format!("Error: {err}"),
+        // Calls in the same assistant turn are independent. Keep response
+        // order stable while they share the enclosing ask deadline.
+        let calls = exec_plan.into_iter().map(|(id, name, parsed)| async move {
+            let (text, sources) = match parsed {
+                Ok(args) => run_tool(&name, &args, context).await,
+                Err(err) => (format!("Error: {err}"), Vec::new()),
             };
-            messages.push(json!({
-                "role": "tool",
-                "tool_call_id": id,
-                "content": tool_text,
-            }));
+            (
+                json!({"role": "tool", "tool_call_id": id, "content": text}),
+                sources,
+            )
+        });
+        for (message, sources) in join_all(calls).await {
+            messages.push(message);
+            extra_sources.extend(sources);
         }
     }
 
@@ -898,11 +972,9 @@ async fn run_anthropic_loop(
     http: &reqwest::Client,
     cfg: &Config,
     evidence: &str,
-    search: &Arc<dyn SearchApi>,
-    fetch: &Arc<dyn FetchApi>,
-    doc: &Arc<dyn DocApi>,
-    cx: &CallCx,
+    context: AgentTools<'_>,
 ) -> Result<AgentRunResult, String> {
+    let cx = context.cx;
     let base = cfg.agent_api_base_url.trim_end_matches('/');
     let endpoint = if base.ends_with("/v1") {
         format!("{base}/messages")
@@ -979,18 +1051,36 @@ async fn run_anthropic_loop(
 
         let mut text_parts = Vec::new();
         let mut tool_uses = Vec::new();
-        for b in &blocks {
-            match b.get("type").and_then(Value::as_str) {
+        let mut assistant_blocks = Vec::new();
+        for mut block in blocks {
+            match block.get("type").and_then(Value::as_str) {
                 Some("text") => {
-                    if let Some(t) = b.get("text").and_then(Value::as_str) {
+                    if let Some(t) = block.get("text").and_then(Value::as_str) {
                         text_parts.push(t.to_owned());
                     }
                 }
+                // The next turn must return exactly one result per transmitted
+                // tool_use block, with the same ID on both sides.
+                Some("tool_use") if tool_uses.len() >= MAX_CALLS_PER_STEP => continue,
                 Some("tool_use") => {
-                    tool_uses.push(b.clone());
+                    let id = block
+                        .get("id")
+                        .and_then(Value::as_str)
+                        .filter(|s| !s.trim().is_empty())
+                        .map(str::to_owned)
+                        .unwrap_or_else(|| format!("toolu_{}", tool_uses.len()));
+                    block["id"] = json!(id);
+                    let name = block
+                        .get("name")
+                        .and_then(Value::as_str)
+                        .unwrap_or("")
+                        .to_owned();
+                    let input = block.get("input").cloned().unwrap_or_else(|| json!({}));
+                    tool_uses.push((id, name, input));
                 }
                 _ => {}
             }
+            assistant_blocks.push(block);
         }
 
         if tool_uses.is_empty() || is_final {
@@ -1006,34 +1096,18 @@ async fn run_anthropic_loop(
             });
         }
 
-        messages.push(json!({"role": "assistant", "content": blocks}));
-
-        let mut tool_results = Vec::new();
-        for (i, tu) in tool_uses.iter().take(MAX_CALLS_PER_STEP).enumerate() {
-            let id = tu
-                .get("id")
-                .and_then(Value::as_str)
-                .filter(|s| !s.is_empty())
-                .map(str::to_owned)
-                .unwrap_or_else(|| format!("toolu_{i}"));
-            let name = tu.get("name").and_then(Value::as_str).unwrap_or("");
-            let input = tu.get("input").cloned().unwrap_or_else(|| json!({}));
-            let (txt, srcs) = run_inner_tool(
-                name,
-                &input,
-                search,
-                fetch,
-                doc,
-                cfg.agent_max_source_chars,
-                cx,
+        messages.push(json!({"role": "assistant", "content": assistant_blocks}));
+        let calls = tool_uses.into_iter().map(|(id, name, input)| async move {
+            let (text, sources) = run_tool(&name, &input, context).await;
+            (
+                json!({"type": "tool_result", "tool_use_id": id, "content": text}),
+                sources,
             )
-            .await;
-            extra_sources.extend(srcs);
-            tool_results.push(json!({
-                "type": "tool_result",
-                "tool_use_id": id,
-                "content": txt,
-            }));
+        });
+        let mut tool_results = Vec::new();
+        for (message, sources) in join_all(calls).await {
+            tool_results.push(message);
+            extra_sources.extend(sources);
         }
         messages.push(json!({"role": "user", "content": tool_results}));
     }
@@ -1139,8 +1213,9 @@ pub fn split_shell_args(raw: &str) -> Result<Vec<String>, String> {
 async fn run_cli_backend(
     cfg: &Config,
     evidence: &str,
-    timeout: Duration,
+    cx: &CallCx,
 ) -> Result<AgentRunResult, String> {
+    let timeout = cx.remaining();
     let backend = cfg.agent_backend.trim().to_ascii_lowercase();
     let extra_args = split_shell_args(&cfg.agent_cli_args)?;
     let bin = if !cfg.agent_command.trim().is_empty() {
@@ -1210,6 +1285,7 @@ async fn run_cli_backend(
 
     let mut cmd = tokio::process::Command::new(&bin);
     cmd.args(&args)
+        .kill_on_drop(true)
         .current_dir(tmp.path())
         .env_clear()
         .envs(&env)
@@ -1234,73 +1310,61 @@ async fn run_cli_backend(
     const MAX_CLI_STDOUT_BYTES: usize = 4 * 1024 * 1024;
     const MAX_CLI_STDERR_BYTES: usize = 1024 * 1024;
 
-    async fn read_pipe_capped<R: tokio::io::AsyncRead + Unpin>(mut pipe: R, cap: usize) -> Vec<u8> {
-        let mut buf = Vec::new();
+    async fn read_pipe_capped<R: tokio::io::AsyncRead + Unpin>(
+        pipe: Option<R>,
+        buf: &mut Vec<u8>,
+        cap: usize,
+    ) {
+        let Some(mut pipe) = pipe else { return };
         let mut scratch = [0u8; 8192];
-        loop {
-            match pipe.read(&mut scratch).await {
-                Ok(0) | Err(_) => break,
-                Ok(n) => {
-                    let room = cap.saturating_sub(buf.len());
-                    if room > 0 {
-                        buf.extend_from_slice(&scratch[..n.min(room)]);
-                    }
-                }
+        while let Ok(n) = pipe.read(&mut scratch).await {
+            if n == 0 {
+                break;
             }
+            let room = cap.saturating_sub(buf.len());
+            buf.extend_from_slice(&scratch[..n.min(room)]);
         }
-        buf
     }
 
-    let stdout_task = tokio::spawn(async move {
-        match stdout_pipe {
-            Some(out) => read_pipe_capped(out, MAX_CLI_STDOUT_BYTES).await,
-            None => Vec::new(),
-        }
-    });
-    let stderr_task = tokio::spawn(async move {
-        match stderr_pipe {
-            Some(err) => read_pipe_capped(err, MAX_CLI_STDERR_BYTES).await,
-            None => Vec::new(),
-        }
-    });
-
-    let status = match tokio::time::timeout(timeout, child.wait()).await {
-        Ok(Ok(st)) => st,
-        Ok(Err(e)) => {
+    // Keep bytes already received if an orphan inherits a pipe and delays EOF.
+    // The readers are scoped to this call so cancelling it cannot detach them.
+    let mut stdout_bytes = Vec::new();
+    let mut stderr_bytes = Vec::new();
+    let status = {
+        let readers = async {
+            tokio::join!(
+                read_pipe_capped(stdout_pipe, &mut stdout_bytes, MAX_CLI_STDOUT_BYTES),
+                read_pipe_capped(stderr_pipe, &mut stderr_bytes, MAX_CLI_STDERR_BYTES),
+            );
+        };
+        tokio::pin!(readers);
+        let mut drained = false;
+        let result = loop {
+            tokio::select! {
+                () = cx.cancel.cancelled() => break Err("answer agent cancelled".to_owned()),
+                () = &mut readers, if !drained => drained = true,
+                result = tokio::time::timeout_at(cx.deadline.into(), child.wait()) => {
+                    break match result {
+                        Ok(Ok(status)) => Ok(status),
+                        Ok(Err(err)) => Err(format!("agent CLI wait error: {err}")),
+                        Err(_) => Err(format!("agent CLI {bin:?} timed out after {:.1}s", timeout.as_secs_f64())),
+                    };
+                }
+            }
+        };
+        if let Err(err) = result {
             kill_process_group(pid);
             let _ = child.kill().await;
-            return Err(format!("agent CLI wait error: {e}"));
+            return Err(err);
         }
-        Err(_) => {
+        let drain = Duration::from_secs_f64(CLI_STDOUT_DRAIN_SECS).min(cx.remaining());
+        if !drained && tokio::time::timeout(drain, &mut readers).await.is_err() {
             kill_process_group(pid);
-            let _ = child.kill().await;
-            let _ = child.wait().await;
-            stdout_task.abort();
-            stderr_task.abort();
-            return Err(format!(
-                "agent CLI {bin:?} timed out after {:.1}s",
-                timeout.as_secs_f64()
-            ));
         }
+        result?
     };
-
-    // Wait up to CLI_STDOUT_DRAIN_SECS for stdout/stderr so an orphaned grandchild
-    // holding stdout open cannot hang the call after the CLI has exited.
-    let drain = Duration::from_secs_f64(CLI_STDOUT_DRAIN_SECS);
-    let stdout_bytes = match tokio::time::timeout(drain, stdout_task).await {
-        Ok(Ok(b)) => b,
-        _ => {
-            kill_process_group(pid);
-            Vec::new()
-        }
-    };
-    let stderr_bytes = match tokio::time::timeout(Duration::from_millis(200), stderr_task).await {
-        Ok(Ok(b)) => b,
-        _ => Vec::new(),
-    };
-
-    let stdout_text = String::from_utf8_lossy(&stdout_bytes).into_owned();
-    let stderr_text = String::from_utf8_lossy(&stderr_bytes).into_owned();
+    let stdout_text = String::from_utf8_lossy(&stdout_bytes);
+    let stderr_text = String::from_utf8_lossy(&stderr_bytes);
 
     if !status.success() {
         let detail = if !stderr_text.trim().is_empty() {
@@ -1316,6 +1380,9 @@ async fn run_cli_backend(
     }
 
     let answer = parse_cli_output(&backend, &stdout_text)?;
+    if answer.is_empty() {
+        return Err(format!("{backend} CLI returned an empty answer"));
+    }
     Ok(AgentRunResult {
         answer,
         model: if cfg.agent_model.trim().is_empty() {
@@ -1487,64 +1554,58 @@ pub async fn run_agent_ask(
     seed_cfg.hard_deadline = Duration::from_secs_f64(cfg.agent_read_seconds.max(1.0))
         .min(total_timeout.mul_f64(0.6).max(Duration::from_secs(2)));
 
-    let seed_cx = sub_cx(cx, started + seed_cfg.hard_deadline);
+    let seed_cx = sub_call_cx(cx, (started + seed_cfg.hard_deadline).min(overall_deadline));
     let fast_ev = run_fast_ask(q, opts, search, fetch, registry, cfg, &seed_cfg, &seed_cx).await?;
-
-    let seed_hits: Vec<fsm_core::Hit> = match &fast_ev.search {
-        Some(sr) => sr.results.clone(),
-        None => fast_ev
-            .response
-            .passages
-            .iter()
-            .map(|p| {
-                let mut h = fsm_core::Hit::new(&p.title, &p.url);
-                h.snippet = p.text.clone();
-                h.date = p.date.clone();
-                h
-            })
-            .collect(),
-    };
-    let evidence = build_evidence(
-        q,
-        &seed_hits,
-        &fast_ev.pages,
-        fast_ev.response.date_note.as_deref(),
-        cfg.agent_max_source_chars,
-    );
-
-    let rem = overall_deadline.saturating_duration_since(Instant::now());
-    let llm_cx = sub_cx(cx, overall_deadline);
-
+    let llm_cx = sub_call_cx(cx, overall_deadline);
     let run_res = if let Some(cached_err) = lookup_remembered_failure(cfg, true) {
         Err(cached_err)
-    } else if rem.is_zero() {
+    } else if llm_cx.remaining().is_zero() {
         Err("answer agent timed out before calling the model".to_owned())
-    } else if backend == "api" {
-        match tokio::time::timeout(
-            rem,
-            run_api_backend(cfg, &evidence, search, fetch, doc, &llm_cx),
-        )
-        .await
-        {
-            Ok(r) => r,
-            Err(_) => Err(format!(
-                "answer agent timed out after {:.1}s",
-                total_timeout.as_secs_f64()
-            )),
-        }
     } else {
-        run_cli_backend(cfg, &evidence, rem).await
+        let direct_hits: Vec<_>;
+        let seed_hits = if let Some(sr) = &fast_ev.search {
+            &sr.results
+        } else {
+            direct_hits = fast_ev
+                .response
+                .passages
+                .iter()
+                .map(|p| {
+                    let mut h = fsm_core::Hit::new(&p.title, &p.url);
+                    h.snippet = p.text.clone();
+                    h.date = p.date.clone();
+                    h
+                })
+                .collect();
+            &direct_hits
+        };
+        let evidence = build_evidence(
+            q,
+            seed_hits,
+            &fast_ev.pages,
+            fast_ev.response.date_note.as_deref(),
+            cfg.agent_max_source_chars,
+        );
+        let tools = AgentTools {
+            search: search.as_ref(),
+            fetch: fetch.as_ref(),
+            doc: doc.as_ref(),
+            max_source_chars: cfg.agent_max_source_chars,
+            opts,
+            cx: &llm_cx,
+        };
+        let result = run_backend(cfg, &evidence, tools).await;
+        match &result {
+            Ok(_) => clear_agent_failure_for(cfg),
+            Err(err) if !cx.cancel.is_cancelled() => record_agent_failure(cfg, err),
+            Err(_) => return Err(FsmError::Timeout(0)),
+        }
+        result
     };
-
-    match &run_res {
-        Ok(_) => clear_agent_failure_for(cfg),
-        Err(err) => record_agent_failure(cfg, err),
-    }
 
     let mut resp = fast_ev.response;
     resp.mode = "agent".to_owned();
     resp.backend = Some(backend);
-    resp.retrieved_at = now_utc_rfc3339();
     resp.elapsed_ms = started.elapsed().as_millis() as u64;
 
     match run_res {
@@ -1552,12 +1613,16 @@ pub async fn run_agent_ask(
             resp.answer = Some(ok.answer);
             resp.model = Some(ok.model);
             resp.steps = Some(ok.steps);
-            let mut seen: HashSet<String> = resp.sources.iter().map(|s| s.url.clone()).collect();
+            let mut seen: HashSet<String> = resp.sources.iter().map(|s| url_key(&s.url)).collect();
             for s in ok.extra_sources {
-                if !s.url.is_empty() && seen.insert(s.url.clone()) {
+                if !s.url.is_empty() && seen.insert(url_key(&s.url)) {
                     resp.sources.push(s);
                 }
             }
+            resp.date_note = cited_date_note(&resp.sources);
+            resp.cache_age_s = resp
+                .cache_age_s
+                .max(resp.sources.iter().filter_map(|s| s.cache_age_s).max());
         }
         Err(err) => {
             // Graceful degradation: preserve the seed passages/sources so search work is never wasted.
@@ -1579,7 +1644,7 @@ pub async fn answer_alongside_search(
     cfg: &Arc<Config>,
     cx: &CallCx,
 ) -> Option<SearchAgentSummary> {
-    if !cfg.agent_in_search {
+    if !cfg.agent_in_search || cx.cancel.is_cancelled() || cx.remaining().is_zero() {
         return None;
     }
     let backend = cfg.agent_backend.trim().to_ascii_lowercase();
@@ -1614,8 +1679,8 @@ pub async fn answer_alongside_search(
         return Some(SearchAgentSummary::failed(cached_err, backend, 0));
     }
 
-    let timeout = Duration::from_secs_f64(cfg.agent_search_timeout_seconds.max(0.5))
-        .min(cx.remaining().max(Duration::from_millis(50)));
+    let timeout =
+        Duration::from_secs_f64(cfg.agent_search_timeout_seconds.max(0.5)).min(cx.remaining());
     let deadline = started + timeout;
 
     // Build concise evidence directly from the search hits/snippets without blocking on
@@ -1629,33 +1694,22 @@ pub async fn answer_alongside_search(
         cfg.agent_max_source_chars.min(4000),
     );
 
-    let rem = deadline.saturating_duration_since(Instant::now());
-    if rem.is_zero() {
-        return Some(SearchAgentSummary::failed(
-            format!("timed out after {:.1}s", timeout.as_secs_f64()),
-            backend,
-            started.elapsed().as_millis() as u64,
-        ));
-    }
-
-    // Use max_steps=0 for search accompaniment so it answers concisely in one pass from the seed.
+    // Search accompaniment answers from the existing snippets in one pass.
     let mut one_shot_cfg = (**cfg).clone();
     one_shot_cfg.agent_max_steps = 0;
-
-    let llm_cx = sub_cx(cx, deadline);
-    let res = if backend == "api" {
-        match tokio::time::timeout(
-            rem,
-            run_api_backend(&one_shot_cfg, &evidence, search, fetch, doc, &llm_cx),
-        )
-        .await
-        {
-            Ok(r) => r,
-            Err(_) => Err(format!("timed out after {:.1}s", timeout.as_secs_f64())),
-        }
-    } else {
-        run_cli_backend(&one_shot_cfg, &evidence, rem).await
+    let llm_cx = sub_call_cx(cx, deadline);
+    let tools = AgentTools {
+        search: search.as_ref(),
+        fetch: fetch.as_ref(),
+        doc: doc.as_ref(),
+        max_source_chars: cfg.agent_max_source_chars,
+        opts: &AskOpts::default(),
+        cx: &llm_cx,
     };
+    let res = run_backend(&one_shot_cfg, &evidence, tools).await;
+    if cx.cancel.is_cancelled() {
+        return None;
+    }
 
     let elapsed_ms = started.elapsed().as_millis() as u64;
     match res {
@@ -1670,15 +1724,4 @@ pub async fn answer_alongside_search(
             Some(SearchAgentSummary::failed(err, backend, elapsed_ms))
         }
     }
-}
-
-fn sub_cx(parent: &CallCx, deadline: Instant) -> CallCx {
-    let mut sub = CallCx::new(parent.session_id.clone(), deadline.min(parent.deadline));
-    sub.nonce = parent.nonce.clone();
-    sub.cancel = parent.cancel.clone();
-    sub.host_calls = Arc::clone(&parent.host_calls);
-    sub.max_host_calls = parent.max_host_calls;
-    sub.downloads_used = Arc::clone(&parent.downloads_used);
-    sub.local_doc_tainted = Arc::clone(&parent.local_doc_tainted);
-    sub
 }

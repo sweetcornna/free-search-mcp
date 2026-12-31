@@ -45,11 +45,12 @@ impl SourceDispatcher {
         );
         let scx = SrcCx::from_config(&self.deps.cfg, cx.cancel.child_token(), timeout);
 
-        let output = src.call(op, params, &scx).await?;
+        let output = dispatch(&scx, src.call(op, params, &scx)).await?;
         let elapsed_ms = started.elapsed().as_millis() as u64;
 
         let mut res = SourceOutput::new(&decl.id, op);
         res.elapsed_ms = elapsed_ms;
+        res.next_cursor = scx.next_cursor.into_inner();
 
         match output {
             SrcOutput::Hits(hits) => {
@@ -117,7 +118,22 @@ impl SourceDispatcher {
 
         let timeout = compute_timeout(cx.deadline, 0, self.deps.cfg.request_timeout_s);
         let scx = SrcCx::from_config(&self.deps.cfg, cx.cancel.child_token(), timeout);
-        adapter.call(base_url, op, params, &scx).await
+        dispatch(&scx, adapter.call(base_url, op, params, &scx)).await
+    }
+}
+
+/// One budget covers all network hops, including preflight and pagination.
+async fn dispatch<T>(
+    cx: &SrcCx,
+    call: impl Future<Output = Result<T, FsmError>>,
+) -> Result<T, FsmError> {
+    let _cancel = cx.cancel.clone().drop_guard();
+    tokio::select! {
+        biased;
+        () = cx.cancel.cancelled() => Err(FsmError::Timeout(0)),
+        result = tokio::time::timeout(cx.timeout, call) => {
+            result.map_err(|_| FsmError::Timeout(cx.timeout.as_millis() as u64))?
+        }
     }
 }
 
@@ -126,7 +142,7 @@ fn compute_timeout(deadline: Instant, limits_timeout_ms: u64, cfg_timeout_s: f64
     let base = if limits_timeout_ms > 0 {
         Duration::from_millis(limits_timeout_ms)
     } else if cfg_timeout_s > 0.0 && cfg_timeout_s.is_finite() {
-        Duration::from_secs_f64(cfg_timeout_s)
+        Duration::try_from_secs_f64(cfg_timeout_s).unwrap_or(remaining)
     } else {
         Duration::from_secs(8)
     };

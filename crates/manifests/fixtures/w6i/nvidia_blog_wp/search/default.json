@@ -1,0 +1,37 @@
+{
+  "version": 1,
+  "source": "nvidia_blog_wp",
+  "op": "search",
+  "recordedAt": "2026-12-31T09:25:17Z",
+  "exchanges": [
+    {
+      "request": {
+        "method": "GET",
+        "url": "https://developer.nvidia.com/blog/wp-json/wp/v2/search?search=CUDA&per_page=2",
+        "headersSubset": {
+          "accept": "application/json"
+        },
+        "bodySha256": null
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "cache-control",
+            "public, max-age=60"
+          ],
+          [
+            "content-type",
+            "application/json; charset=UTF-8"
+          ],
+          [
+            "x-wp-totalpages",
+            "802"
+          ]
+        ],
+        "bodyText": "[{\"id\":29350,\"title\":\"CUDA Toolkit 11.1 Introduces Support for GeForce RTX 30 Series and Quadro RTX Series GPUs\",\"url\":\"https://developer.nvidia.com/blog/cuda-11-1-introduces-support-rtx-30-series/\",\"type\":\"post\",\"subtype\":\"post\"},{\"id\":29510,\"title\":\"Support for CUDA Unified Memory Now Available in Thrust\",\"url\":\"https://developer.nvidia.com/blog/support-for-cuda-unified-memory-now-available-in-thrust/\",\"type\":\"post\",\"subtype\":\"post\"}]",
+        "bodyB64": null
+      }
+    }
+  ]
+}

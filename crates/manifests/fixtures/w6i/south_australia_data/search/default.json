@@ -1,0 +1,33 @@
+{
+  "version": 1,
+  "source": "south_australia_data",
+  "op": "search",
+  "recordedAt": "2026-12-31T09:22:26Z",
+  "exchanges": [
+    {
+      "request": {
+        "method": "GET",
+        "url": "https://data.sa.gov.au/data/api/3/action/package_search?q=roads&rows=2",
+        "headersSubset": {
+          "accept": "application/json"
+        },
+        "bodySha256": null
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "content-type",
+            "application/json;charset=utf-8"
+          ],
+          [
+            "cache-control",
+            "public, max-age=0, must-revalidate"
+          ]
+        ],
+        "bodyText": "{\"success\":true,\"result\":{\"count\":52,\"results\":[{\"id\":\"4cc17ac3-ce49-4525-971b-6122023b8937\",\"name\":\"roads\",\"title\":\"Roads\",\"notes\":\"Statewide Road Network including sealed and unsealed roads. The dataset represents navigable roads, including public and private access roads and tracks. A separate data layer stores 'unformed' DCDB centrelines which do not represent navigable roads. A limited number of associated features are stored separately as point features. \\r\\nAutomatically updated when changes occur.\",\"metadata_created\":\"2013-05-27T05:01:24.419428\",\"metadata_modified\":\"2022-07-05T03:01:12.872718\",\"license_id\":\"cc-by\",\"license_title\":\"Creative Commons Attribution\",\"organization\":{\"name\":\"department-of-planning-transport-and-infrastructure\",\"title\":\"Department for Infrastructure and Transport\"},\"resources\":[{\"id\":\"ac1727ea-a423-450d-94f3-7ebe967ea53a\",\"name\":\"Preview Roads in a map viewer\",\"format\":\"Map Viewer\",\"url\":\"https://location.sa.gov.au/viewer/?map=hybrid&x=138.68544&y=-34.94746&z=13&uids=136\"}]},{\"id\":\"834cf8a9-9710-400d-a359-43e10446d73b\",\"name\":\"road-safety\",\"title\":\"Road Safety\",\"notes\":\"Road Safety Data 2012-13 to 2021-22\\r\\nNo longer updated - Road Safety dataset can be found under South Australia Police – Annual Reporting Data \",\"metadata_created\":\"2020-12-22T03:33:05.797916\",\"metadata_modified\":\"2025-07-14T23:39:55.020071\",\"license_id\":\"cc-by\",\"license_title\":\"Creative Commons Attribution\",\"organization\":{\"name\":\"south-australia-police\",\"title\":\"South Australia Police\"},\"resources\":[{\"id\":\"bf1929c1-8446-40c5-b7e4-65800b0e11fd\",\"name\":\"Road Safety.csv\",\"format\":\"CSV\",\"url\":\"https://data.sa.gov.au/data/dataset/834cf8a9-9710-400d-a359-43e10446d73b/resource/bf1929c1-8446-40c5-b7e4-65800b0e11fd/download/2021-22-road-safety.csv\"}]}]}}",
+        "bodyB64": null
+      }
+    }
+  ]
+}

@@ -12,6 +12,7 @@ use fsm_store::{
     EXEC_KV_DEFAULT_TTL_S, EXEC_KV_MAX_TTL_S, EXEC_KV_SHARED_SESSION, validate_user_kv_key,
 };
 use futures::FutureExt;
+use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Map, Value};
 use std::panic::AssertUnwindSafe;
@@ -133,8 +134,8 @@ impl DefaultHostServices {
             "source.call" => self.source_call(&arr, cx).await,
             "source.protocol" => self.source_protocol(&arr, cx).await,
             // ---- cache ----
-            "cache.search" => self.cache_search(&arr).await,
-            "cache.getPage" => self.cache_get_page(&arr).await,
+            "cache.search" => self.cache_search(&arr, cx).await,
+            "cache.getPage" => self.cache_get_page(&arr, cx).await,
             "cache.put" => self.cache_put(&arr, cx).await,
             "cache.get" => self.cache_get(&arr, cx).await,
             // ---- catalog ----
@@ -205,9 +206,7 @@ impl DefaultHostServices {
                     })?;
                     max_concurrency = n.clamp(1, 8) as u8;
                 }
-                let mut clean = obj.clone();
-                clean.remove("maxConcurrency");
-                serde_json::from_value(Value::Object(clean))
+                FetchOpts::deserialize(&args[1])
                     .map_err(|e| FsmError::invalid(format!("web.fetchBatch: invalid opts: {e}")))?
             }
             Some(_) => {
@@ -333,7 +332,7 @@ impl DefaultHostServices {
         let input: CiteInput = req_typed(args, 0, "scholar.cite", "idOrWork")?;
         let style: CiteStyle = match args.get(1) {
             None | Some(Value::Null) => CiteStyle::Bibtex,
-            Some(v) => serde_json::from_value(v.clone()).map_err(|_| {
+            Some(v) => CiteStyle::deserialize(v).map_err(|_| {
                 FsmError::invalid(
                     "scholar.cite: style must be one of bibtex, csl, apa, ieee, chicago, vancouver",
                 )
@@ -431,7 +430,7 @@ impl DefaultHostServices {
         Ok(HostValue::new(to_json(out)?))
     }
 
-    async fn cache_search(&self, args: &[Value]) -> Result<HostValue, FsmError> {
+    async fn cache_search(&self, args: &[Value], cx: &CallCx) -> Result<HostValue, FsmError> {
         let query = req_str(args, 0, "cache.search", "ftsQuery")?;
         let limit = match args.get(1) {
             None | Some(Value::Null) => 10u32,
@@ -442,16 +441,25 @@ impl DefaultHostServices {
                 n.clamp(1, 50) as u32
             }
         };
-        let hits = self.services.store.cache_search(&query, limit).await?;
-        Ok(HostValue::new(to_json(hits)?))
+        let hits = cx
+            .wait_for(self.services.store.cache_search(&query, limit))
+            .await??;
+        Ok(HostValue::tagged(to_json(hits)?, RenderKind::CacheList))
     }
 
-    async fn cache_get_page(&self, args: &[Value]) -> Result<HostValue, FsmError> {
+    async fn cache_get_page(&self, args: &[Value], cx: &CallCx) -> Result<HostValue, FsmError> {
         let url = req_str(args, 0, "cache.getPage", "url")?;
         // SPEC §7.2: SSRF layers 1–3 MUST run offline before returning any cached page.
-        fsm_net::check_offline(&url, self.services.cfg.allow_private_hosts)?;
-        match self.services.store.get_page(&url, None).await? {
-            Some(page) => Ok(HostValue::tagged(to_json(page)?, RenderKind::PageResult)),
+        let allow_private = self.services.cfg.allow_private_hosts;
+        fsm_net::check_offline(&url, allow_private)?;
+        let read = fsm_extract::fetch::cached_page(self.services.store.as_ref(), url.trim(), None);
+        match cx.wait_for(read).await?? {
+            Some(page) => {
+                if page.url != url {
+                    fsm_net::check_offline(&page.url, allow_private)?;
+                }
+                Ok(HostValue::tagged(to_json(page)?, RenderKind::PageResult))
+            }
             None => Ok(HostValue::new(Value::Null)),
         }
     }
@@ -459,7 +467,9 @@ impl DefaultHostServices {
     async fn cache_put(&self, args: &[Value], cx: &CallCx) -> Result<HostValue, FsmError> {
         let key = req_str(args, 0, "cache.put", "key")?;
         validate_user_kv_key(&key)?;
-        let value = args.get(1).cloned().unwrap_or(Value::Null);
+        let value = args
+            .get(1)
+            .ok_or_else(|| FsmError::invalid("cache.put: missing required argument `value`"))?;
 
         let mut ttl_s = EXEC_KV_DEFAULT_TTL_S;
         let mut shared = false;
@@ -496,7 +506,7 @@ impl DefaultHostServices {
         };
         self.services
             .store
-            .kv_put(session, &key, &value, ttl_s)
+            .kv_put(session, &key, value, ttl_s)
             .await?;
         Ok(HostValue::new(Value::Null))
     }
@@ -667,8 +677,7 @@ fn req_typed<T: DeserializeOwned>(
     let v = args
         .get(idx)
         .ok_or_else(|| FsmError::invalid(format!("{func}: missing required argument `{param}`")))?;
-    serde_json::from_value(v.clone())
-        .map_err(|e| FsmError::invalid(format!("{func}: invalid `{param}`: {e}")))
+    T::deserialize(v).map_err(|e| FsmError::invalid(format!("{func}: invalid `{param}`: {e}")))
 }
 
 fn opt_struct<T: DeserializeOwned + Default>(
@@ -679,7 +688,7 @@ fn opt_struct<T: DeserializeOwned + Default>(
 ) -> Result<T, FsmError> {
     match args.get(idx) {
         None | Some(Value::Null) => Ok(T::default()),
-        Some(v @ Value::Object(_)) => serde_json::from_value(v.clone())
+        Some(v @ Value::Object(_)) => T::deserialize(v)
             .map_err(|e| FsmError::invalid(format!("{func}: invalid `{param}`: {e}"))),
         Some(_) => Err(FsmError::invalid(format!(
             "{func}: `{param}` must be an object"

@@ -1,0 +1,33 @@
+{
+  "version": 1,
+  "source": "nixos_wiki",
+  "op": "search",
+  "recordedAt": "2026-12-31T09:27:20Z",
+  "exchanges": [
+    {
+      "request": {
+        "method": "GET",
+        "url": "https://wiki.nixos.org/w/api.php?action=query&list=search&srsearch=Wayland&srlimit=2&format=json",
+        "headersSubset": {
+          "accept": "application/json"
+        },
+        "bodySha256": null
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "content-type",
+            "application/json; charset=utf-8"
+          ],
+          [
+            "cache-control",
+            "private, must-revalidate, max-age=0"
+          ]
+        ],
+        "bodyText": "{\"batchcomplete\":\"\",\"query\":{\"searchinfo\":{\"totalhits\":2},\"search\":[{\"ns\":0,\"title\":\"Wayland\",\"pageid\":1046,\"size\":4157,\"wordcount\":604,\"snippet\":\"[https://<span class=\\\"searchmatch\\\">wayland</span>.freedesktop.org/ <span class=\\\"searchmatch\\\">Wayland</span>] is a modern display server protocol intended as a replacement for the lega\\n...tails, see {{NixOS Manual|anchor=#sec-<span class=\\\"searchmatch\\\">wayland</span>|name=NixOS Manual: Chapter - <span class=\\\"searchmatch\\\">Wayland</span>}}.\\n\",\"timestamp\":\"2026-07-05T05:18:31Z\"},{\"ns\":0,\"title\":\"Wallpapers for Wayland\",\"pageid\":4920,\"size\":1514,\"wordcount\":179,\"snippet\":\"{{Merge|<span class=\\\"searchmatch\\\">Wayland</span>|scope=article}}\\n[[Home Manager]] offers several different ways to set wallpaper in <span class=\\\"searchmatch\\\">Wayland</span>.\\n\",\"timestamp\":\"2026-07-31T04:32:41Z\"}]}}",
+        "bodyB64": null
+      }
+    }
+  ]
+}

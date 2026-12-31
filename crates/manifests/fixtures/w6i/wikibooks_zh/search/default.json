@@ -1,0 +1,33 @@
+{
+  "version": 1,
+  "source": "wikibooks_zh",
+  "op": "search",
+  "recordedAt": "2026-12-31T09:21:47Z",
+  "exchanges": [
+    {
+      "request": {
+        "method": "GET",
+        "url": "https://zh.wikibooks.org/w/api.php?action=query&list=search&srsearch=%E5%BE%AE%E7%A9%8D%E5%88%86&srlimit=2&format=json",
+        "headersSubset": {
+          "accept": "application/json"
+        },
+        "bodySha256": null
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "cache-control",
+            "private, must-revalidate, max-age=0"
+          ],
+          [
+            "content-type",
+            "application/json; charset=utf-8"
+          ]
+        ],
+        "bodyText": "{\"batchcomplete\":\"\",\"continue\":{\"sroffset\":2,\"continue\":\"-||\"},\"query\":{\"searchinfo\":{\"totalhits\":112},\"search\":[{\"ns\":0,\"title\":\"微积分学\",\"pageid\":4815,\"size\":2873,\"wordcount\":250,\"snippet\":\"&gt; <span class=\\\"searchmatch\\\">微积分</span>学 <span class=\\\"searchmatch\\\">微積分</span>（Calculus）是數學的一個分支，中文名稱來自於<span class=\\\"searchmatch\\\">微積分</span>學中所討論的兩大重要部份：微分與積分的合稱。但作為後續項目的基礎，進入微分與積分之前，會先討論函數與極限。在了解了函数、极限等概念之后，便可以学习微分與導數，以及最後的積分部分。 就這三個字個別的字義而言， 何为<span class=\\\"searchmatch\\\">微积分</span>？　\",\"timestamp\":\"2022-12-19T11:56:46Z\"},{\"ns\":0,\"title\":\"微积分学/基础知识\",\"pageid\":11191,\"size\":10723,\"wordcount\":1337,\"snippet\":\"B¯={x∈A|¬(x∈B)}. 關於上述運算的形象描述，參見中文維基百科頁面韋恩圖。 区间可以是一类實数的集合，在<span class=\\\"searchmatch\\\">微積分</span>學，尤其是低維<span class=\\\"searchmatch\\\">微積分</span>學中经常使用。 有限区间 设 a,b∈ℝ。 数集{x|a&lt;x&lt;b}　称为开区间，记作(a,b)　即(a,b)={x|a&lt;x&lt;b}。\",\"timestamp\":\"2025-09-11T14:37:31Z\"}]}}",
+        "bodyB64": null
+      }
+    }
+  ]
+}

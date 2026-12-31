@@ -1,0 +1,29 @@
+{
+  "version": 1,
+  "source": "jetbrains_plugins",
+  "op": "search",
+  "recordedAt": "2026-12-31T09:21:18Z",
+  "exchanges": [
+    {
+      "request": {
+        "method": "GET",
+        "url": "https://plugins.jetbrains.com/api/searchPlugins?max=3&search=rust",
+        "headersSubset": {
+          "accept": "application/json"
+        },
+        "bodySha256": null
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "content-type",
+            "application/json"
+          ]
+        ],
+        "bodyText": "{\"plugins\":[{\"id\":22407,\"xmlId\":\"com.jetbrains.rust\",\"link\":\"/plugin/22407-rust\",\"name\":\"Rust\",\"preview\":\"This plugin adds the power of RustRover, a dedicated JetBrains IDE for Rust developers, to IntelliJ IDEA, CLion, and PyCharm. Starting with version 2026.2, the Rust...\",\"downloads\":2818181,\"pricingModel\":\"FREE\",\"icon\":\"/files/22407/1244738/icon/default.svg\",\"previewImage\":\"/files/22407/preview_bccc054b-2f3e-4c26-b8e0-2c57d7ad7952\",\"cdate\":1797509900000,\"rating\":2.83,\"hasSource\":false,\"tags\":[\"Programming Language\"],\"vendor\":{\"name\":\"JetBrains s.r.o.\",\"isVerified\":true}},{\"id\":19050,\"xmlId\":\"fleet.rust\",\"link\":\"/plugin/19050-rust\",\"name\":\"Rust\",\"preview\":\"Provides support for the Rust language. The plugin enables the following features in Smart Mode: - Code completion - Error detection - Documentation - Navigation to...\",\"downloads\":29439,\"pricingModel\":\"FREE\",\"icon\":\"/files/19050/1227233/icon/default.svg\",\"cdate\":1795153387000,\"hasSource\":false,\"tags\":[\"bundled\"],\"vendor\":{\"name\":\"JetBrains s.r.o.\",\"isVerified\":true}},{\"id\":22393,\"xmlId\":\"com.rust.json.quick.RustJson\",\"link\":\"/plugin/22393-rustjson\",\"name\":\"RustJson\",\"preview\":\"Rust Json A Json to Rust Struct Idea Plugin. Features Support debug derive Support clone derive Support serde derive Support serde rename Support RustRover Support...\",\"downloads\":15253,\"pricingModel\":\"FREE\",\"icon\":\"/files/22393/509775/icon/default.svg\",\"previewImage\":\"/files/22393/preview_317476f0-ea18-4486-a426-e191effa6e78\",\"cdate\":1711161156000,\"rating\":4.41,\"hasSource\":true,\"tags\":[\"Code Tools\",\"Programming Language\"],\"vendor\":{\"name\":\"Cloris\",\"isVerified\":false}}],\"total\":402,\"correctedQuery\":\"\"}",
+        "bodyB64": null
+      }
+    }
+  ]
+}

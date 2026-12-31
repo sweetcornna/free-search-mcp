@@ -1,0 +1,92 @@
+protocol = "ckan"
+
+[[instance]]
+id = "kanagawa_open_data"
+name = "Kanagawa Prefecture Open Data (神奈川県)"
+summary = "Japanese prefectural and municipal datasets on population, education, public facilities and local government services."
+aliases = ["神奈川县开放数据", "神奈川県オープンデータ", "Kanagawa data", "catalog.opendata.pref.kanagawa.jp"]
+home_url = "https://catalog.opendata.pref.kanagawa.jp"
+base_url = "https://catalog.opendata.pref.kanagawa.jp"
+scopes = ["dataset", "gov"]
+caps = ["search", "lookup", "dataset"]
+tier = 1
+pool_role = "explicit"
+probe = { op = "search", params = { query = "人口", limit = 2 }, min_results = 1 }
+
+[[instance]]
+id = "zurich_open_data"
+name = "Open Data Zürich"
+summary = "City of Zurich datasets on transport, land use, population statistics, public administration and urban planning."
+aliases = ["苏黎世开放数据", "Stadt Zürich", "Zurich open data", "data.stadt-zuerich.ch"]
+home_url = "https://data.stadt-zuerich.ch"
+base_url = "https://data.stadt-zuerich.ch"
+scopes = ["dataset", "gov"]
+caps = ["search", "lookup", "dataset"]
+tier = 1
+pool_role = "explicit"
+probe = { op = "search", params = { query = "Verkehr", limit = 2 }, min_results = 1 }
+
+[[instance]]
+id = "barcelona_open_data"
+name = "Open Data BCN (Barcelona)"
+summary = "Barcelona City Council datasets on mobility, municipal services, population, the environment and public spending."
+aliases = ["巴塞罗那开放数据", "Open Data Barcelona", "Ajuntament de Barcelona", "dades obertes BCN", "opendata-ajuntament.barcelona.cat"]
+home_url = "https://opendata-ajuntament.barcelona.cat/data"
+base_url = "https://opendata-ajuntament.barcelona.cat/data"
+scopes = ["dataset", "gov"]
+caps = ["search", "lookup", "dataset"]
+tier = 1
+pool_role = "explicit"
+probe = { op = "search", params = { query = "transport", limit = 2 }, min_results = 1 }
+
+[[instance]]
+id = "victoria_open_data"
+name = "DataVic (Victoria, Australia)"
+summary = "Victorian government datasets on transport, Vicmap spatial data, education, environment and public services."
+aliases = ["澳大利亚维多利亚州开放数据", "DataVic", "Victoria open data", "Vicmap data", "discover.data.vic.gov.au"]
+home_url = "https://discover.data.vic.gov.au"
+base_url = "https://discover.data.vic.gov.au"
+scopes = ["dataset", "gov"]
+caps = ["search", "lookup", "dataset"]
+tier = 1
+pool_role = "explicit"
+probe = { op = "search", params = { query = "transport", limit = 2 }, min_results = 1 }
+
+[[instance]]
+id = "queensland_open_data"
+name = "Queensland Government Open Data"
+summary = "Queensland government datasets on schools, population, transport, mining and the environment."
+aliases = ["昆士兰州开放数据", "Queensland open data", "QLD data", "www.data.qld.gov.au"]
+home_url = "https://www.data.qld.gov.au"
+base_url = "https://www.data.qld.gov.au"
+scopes = ["dataset", "gov"]
+caps = ["search", "lookup", "dataset"]
+tier = 1
+pool_role = "explicit"
+probe = { op = "search", params = { query = "school directory", limit = 2 }, min_results = 1 }
+
+[[instance]]
+id = "south_australia_data"
+name = "Data.SA (South Australia)"
+summary = "South Australian government datasets on roads, public transport, regional development and the environment."
+aliases = ["南澳大利亚州开放数据", "South Australia open data", "Data.SA", "data.sa.gov.au"]
+home_url = "https://data.sa.gov.au/data"
+base_url = "https://data.sa.gov.au/data"
+scopes = ["dataset", "gov"]
+caps = ["search", "lookup", "dataset"]
+tier = 1
+pool_role = "explicit"
+probe = { op = "search", params = { query = "roads", limit = 2 }, min_results = 1 }
+
+[[instance]]
+id = "western_australia_data"
+name = "Data WA (Western Australia)"
+summary = "Western Australian government datasets on water infrastructure, spatial planning, geology and public services."
+aliases = ["西澳大利亚州开放数据", "Western Australia open data", "Data WA catalogue", "catalogue.data.wa.gov.au"]
+home_url = "https://catalogue.data.wa.gov.au"
+base_url = "https://catalogue.data.wa.gov.au"
+scopes = ["dataset", "gov"]
+caps = ["search", "lookup", "dataset"]
+tier = 1
+pool_role = "explicit"
+probe = { op = "search", params = { query = "water", limit = 2 }, min_results = 1 }

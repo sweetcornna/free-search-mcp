@@ -1,0 +1,29 @@
+{
+  "version": 1,
+  "source": "dataverse_no",
+  "op": "search",
+  "recordedAt": "2026-12-31T09:23:22Z",
+  "exchanges": [
+    {
+      "request": {
+        "method": "GET",
+        "url": "https://dataverse.no/api/search?q=climate&type=dataset&per_page=2",
+        "headersSubset": {
+          "accept": "application/json"
+        },
+        "bodySha256": null
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "content-type",
+            "application/json;charset=UTF-8"
+          ]
+        ],
+        "bodyText": "{\"status\":\"OK\",\"data\":{\"q\":\"climate\",\"total_count\":187,\"start\":0,\"count_in_response\":2,\"items\":[{\"name\":\"Supporting data for: Unpacking intermunicipal climate adaptation networks in Arctic Norway\",\"type\":\"dataset\",\"url\":\"https://doi.org/10.18710/F5VSUZ\",\"global_id\":\"doi:10.18710/F5VSUZ\",\"description\":\"This dataset supports the study \\\"Unpacking intermunicipal climate adaptation networks in Arctic Norway\\\". This study investigates how intermunicipal networks support climate change adaptation (CCA) in Arctic Norway, where municipalities face both limited capacity and accelerating climate risks. Drawing on survey data and a boundary-spanning framework, we categorize network activity across four dimensions: organizational form, adaptation focus, risk type, and priority level.\",\"published_at\":\"2026-04-10T11:32:32Z\",\"authors\":[\"de Korte, Laurien\",\"Ashrafi, Behrooz\",\"Hamnevoll, Helle\",\"Løver, Synnøve Dahl\",\"Sydnes, Are\",\"Bartoszewicz , Monika Gabriela\"]},{\"name\":\"Source Data for: Contamination of 8.2 ka cold climate records by the Storegga tsunami in the Nordic Seas\",\"type\":\"dataset\",\"url\":\"https://doi.org/10.18710/6KDQ7I\",\"global_id\":\"doi:10.18710/6KDQ7I\",\"description\":\"The dataset contains source data for figures 2 and 3 contained in the article \\\"Contamination of 8.2 ka cold climate records by the Storegga tsunami in the Nordic Seas\\\". In a simulation of the Storegga tsunami generated from the Storegga Landslide we calculated the maximum flow velocity to be 2–5 m/s on the shelf offshore western Norway and in the shallower parts of the North Sea, and up to about 1 m/s down to a water depth of 1000 m.\",\"published_at\":\"2024-03-21T14:17:49Z\",\"authors\":[\"Bondevik, Stein\",\"Risebrobakken, Bjørg\",\"Gibbons, Steve\"]}]}}",
+        "bodyB64": null
+      }
+    }
+  ]
+}

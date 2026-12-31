@@ -1,0 +1,33 @@
+{
+  "version": 1,
+  "source": "queensland_open_data",
+  "op": "search",
+  "recordedAt": "2026-12-31T09:27:20Z",
+  "exchanges": [
+    {
+      "request": {
+        "method": "GET",
+        "url": "https://www.data.qld.gov.au/api/3/action/package_search?q=school+directory&rows=2",
+        "headersSubset": {
+          "accept": "application/json"
+        },
+        "bodySha256": null
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "content-type",
+            "application/json;charset=utf-8"
+          ],
+          [
+            "cache-control",
+            "public, max-age=1800, must-revalidate"
+          ]
+        ],
+        "bodyText": "{\"success\":true,\"result\":{\"count\":13,\"results\":[{\"id\":\"12439435-7a15-410b-9076-44d2eb98a72b\",\"name\":\"state-school-attendance-rate\",\"title\":\"State school attendance\",\"notes\":\"Queensland State School data - student attendance rates by region and year level for the last 5 years.\\r\\n\",\"metadata_created\":\"2012-12-05T00:31:36.575364\",\"metadata_modified\":\"2024-08-01T03:27:19.018106\",\"license_id\":\"CC-BY-4.0\",\"license_title\":\"Creative Commons Attribution 4.0\",\"organization\":{\"name\":\"department-education\",\"title\":\"Education\"},\"resources\":[{\"id\":\"f8ceabd3-d61c-4714-87de-0bc9254e7c08\",\"name\":\"Student Attendance at Queensland state schools\",\"format\":\"HTML\",\"url\":\"https://qed.qld.gov.au/publications/reports/statistics/schooling/students\"}]},{\"id\":\"6b63d5c3-25bd-4853-b4cf-0cba4bdd2d49\",\"name\":\"state-school-enrolments-by-school-and-year-level-february-census\",\"title\":\"State school enrolments by school and year level—February census\",\"notes\":\"February census of state school enrolments by school and year level over the past 5 years.\\r\\n\\r\\n*School level enrolment data is now available through the Department of Education School's Directory. For more information please contact the Open Data Team.\",\"metadata_created\":\"2012-12-05T00:40:12.718225\",\"metadata_modified\":\"2024-08-01T03:39:30.000682\",\"license_id\":\"CC-BY-4.0\",\"license_title\":\"Creative Commons Attribution 4.0\",\"organization\":{\"name\":\"department-education\",\"title\":\"Education\"},\"resources\":[{\"id\":\"4d8a3dcc-30c7-40dd-be11-f13e97e26414\",\"name\":\"February census of state school enrolments \",\"format\":\"XLSX\",\"url\":\"https://www.data.qld.gov.au/dataset/6b63d5c3-25bd-4853-b4cf-0cba4bdd2d49/resource/4d8a3dcc-30c7-40dd-be11-f13e97e26414/download/february-enrolments-by-school-and-year-level.xlsx\"}]}]}}",
+        "bodyB64": null
+      }
+    }
+  ]
+}

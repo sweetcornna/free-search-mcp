@@ -1,0 +1,64 @@
+id = "rust_releases"
+name = "Rust Stable Releases"
+summary = "Latest stable Rust version, compiler commit, Cargo version, historical release dates and release notes from the Rust project."
+aliases = ["rust-lang releases", "rust stable", "rustc", "Rust 稳定版", "Rust 版本"]
+home_url = "https://www.rust-lang.org/learn/get-started"
+tier = 1
+scopes = ["code"]
+caps = ["search", "lookup"]
+transport = "plain"
+pool_role = "direct_claimant"
+limits = { rps = 2.0, burst = 4, concurrency = 2, timeout_ms = 6000, cache_ttl_s = 3600, host_bucket = "static.rust-lang.org" }
+
+[op.search]
+summary = "Read the current stable compiler and Cargo versions from the same channel manifest."
+method = "GET"
+url = "https://static.rust-lang.org/dist/channel-rust-stable.toml"
+response = "text"
+returns = "records"
+probe = { params = { query = "latest Rust stable version" }, min_results = 1, fixture = "fixtures/w6a/rust_releases/search/default.json" }
+examples = ['source.call("rust_releases.search", {})']
+
+[op.search.params]
+query = { type = "string", in = "none", doc = "Optional Rust stable version question" }
+
+[op.search.map]
+items = '''(capture("(?m)^date = \"(?<day>[0-9-]+)\"").day | parse_date) as $day
+| capture("\\[pkg\\.cargo\\]\\s+version = \"(?<cargo>[^ \"\\n]+)").cargo as $cargo
+| capture("\\[pkg\\.rust\\]\\s+version = \"(?<version>[0-9.]+) [^\"]+\"\\s+git_commit_hash = \"(?<revision>[0-9a-f]+)\"")
+| { version, revision, cargo: $cargo, published: $day,
+    url: ("https://github.com/rust-lang/rust/releases/tag/" + .version) }'''
+hit = '''{
+  title: ("Rust " + .version), url,
+  snippet: ("Rust " + .version + " (stable), released " + .published + " · Cargo " + .cargo),
+  date: .published, dateSource: "api"
+}'''
+
+# GitHub release entries for early versions were published years after Rust shipped.
+[op.release]
+summary = "Get the original release date and changes for an exact Rust version from the official release notes."
+method = "GET"
+url = "https://doc.rust-lang.org/releases.html"
+response = "text"
+returns = "records"
+probe = { params = { version = "1.0.0" }, min_results = 1, fixture = "fixtures/w6a/rust_releases/release/default.json" }
+examples = ['source.call("rust_releases.release", { version: "1.85.0" })']
+
+[op.release.params]
+version = { type = "string", in = "none", required = true, doc = "Exact version, e.g. 1.85.0 or v1.0.0" }
+
+[op.release.map]
+items = '''($p.version | collapse_ws | ltrimstr("v")) as $version
+| split("<h1 id=\"version-")[1:][]
+| select(startswith(($version | split(".") | join("")) + "-"))
+| split("</h1>") as $section
+| select($section[0] | contains("Version " + $version + " "))
+| { version: $version,
+    published: ($section[0] | capture("[(](?<day>[0-9-]+)[)]").day | parse_date),
+    url: ("https://doc.rust-lang.org/releases.html#version-" + ($section[0] | split("\"")[0])),
+    notes: ($section[1] | strip_tags | gsub("§"; " ") | collapse_ws) }'''
+hit = '''{
+  title: ("Rust " + .version + " release notes"), url,
+  snippet: ("Rust " + .version + ", released " + .published + " · " + .notes[:650]),
+  date: .published, dateSource: "html"
+}'''

@@ -347,7 +347,7 @@ pub fn check_offline(raw: &str, allow_private: bool) -> Result<Target, FsmError>
         return Err(FsmError::UnsafeUrl("URL has no host to validate".into()));
     }
     let target = Target {
-        url: url.clone(),
+        url,
         host: host_s,
         port,
         literal,

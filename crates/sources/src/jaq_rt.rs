@@ -5,10 +5,10 @@
 
 use fsm_core::FsmError;
 use fsm_core::manifest::ManifestDecl;
+use fsm_manifests::jaq_check;
 use jaq_core::box_iter::box_once;
-use jaq_core::load::{Arena, File, Loader};
 use jaq_core::native::{Fun, run, unary, v};
-use jaq_core::{Compiler, Ctx, Filter, ValT as _, Vars, data};
+use jaq_core::{Ctx, Filter, ValT as _, Vars, data};
 use jaq_json::{Map as JaqMap, Num, Val};
 use jiff::Timestamp;
 use jiff::civil::Date;
@@ -20,8 +20,7 @@ use url::Url;
 /// Maximum items emitted by any single `jaq` filter evaluation (SPEC.md §4).
 pub const MAX_JAQ_STREAM_ITEMS: usize = 200;
 
-/// Global variables injected into every manifest `jaq` expression.
-pub const JAQ_GLOBAL_VARS: [&str; 2] = ["$p", "$cfg"];
+pub use jaq_check::JAQ_GLOBAL_VARS;
 
 type JaqData = data::JustLut<Val>;
 
@@ -42,29 +41,6 @@ impl std::fmt::Debug for CompiledFilter {
     }
 }
 
-/// Blocked `jaq-std` native functions (process exit, env read, raw stderr/debug, 5-entity unescape).
-const BLOCKED_STD_FUNS: &[&str] = &[
-    "env",
-    "unescape_html",
-    "halt",
-    "stderr_empty",
-    "debug_empty",
-];
-
-/// Blocked `jaq-std` jq defs (wrappers over halt/stderr/debug).
-const BLOCKED_STD_DEFS: &[&str] = &["halt", "halt_error", "stderr", "debug"];
-
-/// Blocked `jaq-core` jq defs for untrusted user manifests (loop/recursion/combinatorial DoS).
-const BLOCKED_USER_CORE_DEFS: &[&str] = &[
-    "while",
-    "until",
-    "repeat",
-    "recurse",
-    "walk",
-    "combinations",
-    "paths",
-];
-
 /// Compile a `jaq` expression with the full 13-function prelude and `$p`/`$cfg` globals.
 ///
 /// Process environment inspection (`env`), process termination (`halt`/`halt_error`), and
@@ -83,37 +59,35 @@ pub fn compile_user_filter(expr: &str) -> Result<CompiledFilter, FsmError> {
 }
 
 fn compile_filter_inner(expr: &str, restrict_user: bool) -> Result<CompiledFilter, FsmError> {
-    let core_defs = jaq_core::defs()
-        .filter(move |d| !restrict_user || !BLOCKED_USER_CORE_DEFS.contains(&d.name));
-    let std_defs = jaq_std::defs().filter(|d| !BLOCKED_STD_DEFS.contains(&d.name));
-    let defs = core_defs.chain(std_defs).chain(jaq_json::defs());
-    let funs = prelude_funs()
-        .chain(jaq_core::funs())
-        .chain(jaq_std::funs().filter(|(name, _, _)| !BLOCKED_STD_FUNS.contains(name)))
-        .chain(jaq_json::funs());
-
-    let loader = Loader::new(defs);
-    let arena = Arena::default();
-    let program = File {
-        code: expr,
-        path: (),
-    };
-    let modules = loader.load(&arena, program).map_err(|errs| {
-        FsmError::invalid(format!("jaq syntax error: {}", format_load_errs(&errs)))
-    })?;
-
-    let filter = Compiler::default()
-        .with_global_vars(JAQ_GLOBAL_VARS)
-        .with_funs(funs)
-        .compile(modules)
-        .map_err(|errs| {
-            FsmError::invalid(format!("jaq compile error: {}", format_compile_errs(&errs)))
-        })?;
-
+    let filter = jaq_check::compile_with_prelude(expr, restrict_user, prelude_funs())
+        .map_err(FsmError::invalid)?;
     Ok(CompiledFilter { filter })
 }
 
 impl CompiledFilter {
+    // Keep a response in jaq's reference-counted representation through the
+    // item and projection filters. Only the final records need conversion.
+    pub(crate) fn run<'a>(
+        &'a self,
+        input: Val,
+        vars: &Vars<Val>,
+    ) -> impl Iterator<Item = Result<Val, FsmError>> + 'a {
+        let ctx = Ctx::<JaqData>::new(&self.filter.lut, vars.clone());
+        self.filter.id.run((ctx, input)).map(|item| {
+            item.map_err(|exn| match exn.get_err() {
+                Ok(e) => FsmError::invalid(format!("jaq runtime error: {e}")),
+                Err(_) => FsmError::invalid("jaq filter halted"),
+            })
+        })
+    }
+
+    pub(crate) fn first(&self, input: &Val, vars: &Vars<Val>) -> Result<Option<Value>, FsmError> {
+        self.run(input.clone(), vars)
+            .next()
+            .transpose()
+            .map(|item| item.as_ref().map(val_to_json))
+    }
+
     /// Evaluate the filter as a stream of up to `max_items` JSON values.
     ///
     /// Never calls `jaq_core::unwrap_valr` (which invokes `std::process::exit` on `halt`);
@@ -126,18 +100,10 @@ impl CompiledFilter {
         max_items: usize,
     ) -> Result<Vec<Value>, FsmError> {
         let vars = Vars::new([json_to_val(p), json_to_val(cfg)]);
-        let ctx = Ctx::<JaqData>::new(&self.filter.lut, vars);
-        let in_val = json_to_val(input);
-
-        let mut out = Vec::new();
-        for item in self.filter.id.run((ctx, in_val)).take(max_items) {
-            let v = item.map_err(|exn| match exn.get_err() {
-                Ok(e) => FsmError::invalid(format!("jaq runtime error: {e}")),
-                Err(_) => FsmError::invalid("jaq filter halted"),
-            })?;
-            out.push(val_to_json(&v));
-        }
-        Ok(out)
+        self.run(json_to_val(input), &vars)
+            .take(max_items)
+            .map(|item| item.map(|v| val_to_json(&v)))
+            .collect()
     }
 
     /// Evaluate the filter and return its first output (if any).
@@ -147,67 +113,16 @@ impl CompiledFilter {
         p: &Value,
         cfg: &Value,
     ) -> Result<Option<Value>, FsmError> {
-        let mut items = self.eval_stream(input, p, cfg, 1)?;
-        Ok(items.pop())
+        let vars = Vars::new([json_to_val(p), json_to_val(cfg)]);
+        self.first(&json_to_val(input), &vars)
     }
 }
 
 /// Validate that every `jaq` expression in `manifest` compiles with the real prelude.
 pub fn validate_manifest_jaq(manifest: &ManifestDecl) -> Vec<String> {
-    let mut problems = Vec::new();
-    for (op_name, op) in manifest.op.iter() {
-        let mut check = |label: String, expr: &str| {
-            let resolved = match manifest.resolve_ref(expr) {
-                Ok(r) => r,
-                Err(e) => {
-                    problems.push(format!("{label}: {e}"));
-                    return;
-                }
-            };
-            if let Err(e) = compile_filter(resolved) {
-                problems.push(format!("{label}: {e}"));
-            }
-        };
-
-        if let Some(qj) = &op.query_jaq {
-            check(format!("op.{op_name}.query_jaq"), qj);
-        }
-        if let Some(b) = &op.body {
-            if let Some(j) = &b.jaq {
-                check(format!("op.{op_name}.body.jaq"), j);
-            }
-            if let Some(vj) = &b.variables_jaq {
-                check(format!("op.{op_name}.body.variables_jaq"), vj);
-            }
-        }
-        for (i, pre) in op.pre.iter().enumerate() {
-            check(format!("op.{op_name}.pre[{i}].bind"), &pre.bind);
-            if let Some(b) = &pre.body {
-                if let Some(j) = &b.jaq {
-                    check(format!("op.{op_name}.pre[{i}].body.jaq"), j);
-                }
-                if let Some(vj) = &b.variables_jaq {
-                    check(format!("op.{op_name}.pre[{i}].body.variables_jaq"), vj);
-                }
-            }
-        }
-        if let Some(m) = &op.map {
-            check(format!("op.{op_name}.map.items"), &m.items);
-            for (field, val) in [
-                ("next_cursor", m.next_cursor.as_deref()),
-                ("total", m.total.as_deref()),
-                ("error", m.error.as_deref()),
-                ("work", m.work.as_deref()),
-                ("record", m.record.as_deref()),
-                ("hit", m.hit.as_deref()),
-            ] {
-                if let Some(v) = val {
-                    check(format!("op.{op_name}.map.{field}"), v);
-                }
-            }
-        }
-    }
-    problems
+    jaq_check::check_expressions(manifest, |expr| {
+        compile_filter(expr).map(|_| ()).map_err(|e| e.to_string())
+    })
 }
 
 // ---------------------------------------------------------------------------
@@ -991,38 +906,4 @@ pub fn resolve_url_str(input: &str, base: &str) -> Option<String> {
     }
     let joined = base_url.join(inp).ok()?;
     matches!(joined.scheme(), "http" | "https").then(|| joined.into())
-}
-
-fn format_load_errs<P>(errs: &jaq_core::load::Errors<&str, P>) -> String {
-    let mut parts = Vec::new();
-    for (_file, err) in errs {
-        match err {
-            jaq_core::load::Error::Io(io_errs) => {
-                for (path, msg) in io_errs {
-                    parts.push(format!("import ({path}): {msg}"));
-                }
-            }
-            jaq_core::load::Error::Lex(lex_errs) => {
-                for (expected, found) in lex_errs {
-                    parts.push(format!("lex expected {expected:?}, found {found:?}"));
-                }
-            }
-            jaq_core::load::Error::Parse(parse_errs) => {
-                for (expected, found) in parse_errs {
-                    parts.push(format!("parse expected {expected:?}, found {found:?}"));
-                }
-            }
-        }
-    }
-    parts.join("; ")
-}
-
-fn format_compile_errs<P>(errs: &jaq_core::compile::Errors<&str, P>) -> String {
-    let mut parts = Vec::new();
-    for (_file, comp_errs) in errs {
-        for (sym, undef) in comp_errs {
-            parts.push(format!("undefined {} {sym:?}", undef.as_str()));
-        }
-    }
-    parts.join("; ")
 }

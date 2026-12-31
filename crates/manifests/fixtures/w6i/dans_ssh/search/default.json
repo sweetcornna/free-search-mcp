@@ -1,0 +1,33 @@
+{
+  "version": 1,
+  "source": "dans_ssh",
+  "op": "search",
+  "recordedAt": "2026-12-31T09:23:25Z",
+  "exchanges": [
+    {
+      "request": {
+        "method": "GET",
+        "url": "https://ssh.datastations.nl/api/search?q=survey&type=dataset&per_page=2",
+        "headersSubset": {
+          "accept": "application/json"
+        },
+        "bodySha256": null
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "content-type",
+            "application/json;charset=UTF-8"
+          ],
+          [
+            "cache-control",
+            "no-store"
+          ]
+        ],
+        "bodyText": "{\"status\":\"OK\",\"data\":{\"q\":\"survey\",\"total_count\":977,\"start\":0,\"count_in_response\":2,\"items\":[{\"name\":\"Verwijzing naar de data van: World values survey 1990 1995 2000 2005\",\"type\":\"dataset\",\"url\":\"https://doi.org/10.17026/DANS-257-ZH6Y\",\"global_id\":\"doi:10.17026/DANS-257-ZH6Y\",\"description\":\"Values and cultural changes in societies all over the world. Basic values and beliefs in a wide variety of areas. Broad topics covered are leisure, work, meaning and purpose of life, family life, and contemporary social issues.\",\"published_at\":\"2024-04-24T13:21:28Z\",\"authors\":[\"World Values Survey Association\"]},{\"name\":\"European and World Value Surveys Integrated Data File, 1999-2002, Release 1 - ICPSR 3975\",\"type\":\"dataset\",\"url\":\"https://doi.org/10.17026/DANS-2BP-4MJD\",\"global_id\":\"doi:10.17026/DANS-2BP-4MJD\",\"description\":\"The series is designed to enable a cross-national, cross-cultural comparison of values and norms on a wide variety of topics and to monitor changes in values and attitudes across the globe. This data collection, representing the fourth wave of surveys carried out by the World Values Survey (WVS) and European Values Survey (EVS) groups, covers 60 countries, with high priority given to obtaining coverage of Islamic societies and African societies, which have rarely been included in cross-national survey research.\",\"published_at\":\"2024-04-24T13:42:32Z\",\"authors\":[\"European Values Survey Group, World Values Survey Association,  R. Inglehart (primary investigator)\"]}]}}",
+        "bodyB64": null
+      }
+    }
+  ]
+}

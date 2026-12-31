@@ -3,20 +3,19 @@
 use crate::codec::{
     MAX_API_BLOB_BYTES, MAX_JSON_BLOB_BYTES, PageMetaJson, decode_json_zstd, encode_json_zstd,
     fetch_method_from_str, fetch_method_to_str, format_epoch_iso8601, normalize_arxiv,
-    normalize_doi, normalize_openalex, normalize_pmid, now_unix_ms, now_unix_s, zstd_compress,
-    zstd_decompress_bounded,
+    normalize_doi, normalize_openalex, normalize_pmcid, normalize_pmid, normalize_s2, now_unix_ms,
+    now_unix_s, zstd_compress, zstd_decompress_bounded,
 };
-use crate::fts::is_bad_match_query;
 use crate::schema::init_connection;
 use crate::{DownloadEntry, StoreConfig};
 use bytes::Bytes;
 use fsm_core::ext::w0c::{
-    EXEC_KV_OVERFLOW_PREFIX, EXEC_KV_OVERFLOW_SESSION, EXEC_KV_SHARED_SESSION, validate_kv_key,
-    validate_overflow_kv_key,
+    EXEC_KV_OVERFLOW_PREFIX, EXEC_KV_OVERFLOW_SESSION, EXEC_KV_SHARED_SESSION,
+    strip_prefix_ascii_ci, validate_kv_key, validate_overflow_kv_key,
 };
 use fsm_core::{
-    CacheHit, DownloadResult, FsmError, HealthRecord, PageResult, RetractionNotice, ScholarlyWork,
-    SearchResponse,
+    CacheHit, CacheHitFilter, DownloadResult, FsmError, HealthRecord, PageResult, RetractionNotice,
+    ScholarlyWork, SearchResponse,
 };
 use rusqlite::{Connection, OptionalExtension, params};
 use serde_json::Value;
@@ -24,6 +23,7 @@ use sha2::{Digest, Sha256};
 use std::any::Any;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::Path;
+use std::sync::LazyLock;
 use std::thread::JoinHandle;
 use tokio::sync::{mpsc, oneshot};
 use tracing::{error, warn};
@@ -32,11 +32,19 @@ const ACTOR_QUEUE_CAPACITY: usize = 4096;
 
 pub(crate) type ApiCacheRow = (Bytes, Option<String>, Option<String>);
 pub(crate) type SyncStateRow = (Option<String>, i64, Option<i64>);
+type CacheSearchReply = oneshot::Sender<Result<Vec<CacheHit>, FsmError>>;
+
+/// Check expiry and the inclusive write-time bound against the same clock.
+fn cache_window(max_age_s: Option<u64>) -> (i64, i64) {
+    let now = now_unix_s();
+    let oldest = max_age_s.map_or(i64::MIN, |age| now.saturating_sub_unsigned(age));
+    (now, oldest)
+}
 
 /// Handle to the live single-writer SQLite actor thread.
 pub(crate) struct ActorHandle {
     pub(crate) tx: mpsc::Sender<Cmd>,
-    pub(crate) thread: Option<JoinHandle<()>>,
+    pub(crate) thread: JoinHandle<()>,
 }
 
 /// Commands dispatched to the single-writer actor.
@@ -44,7 +52,9 @@ pub(crate) enum Cmd {
     CacheSearch {
         fts_query: String,
         limit: u32,
-        reply: oneshot::Sender<Result<Vec<CacheHit>, FsmError>>,
+        max_age_s: Option<u64>,
+        accept: Option<Box<CacheHitFilter>>,
+        reply: CacheSearchReply,
     },
     GetPage {
         url: String,
@@ -53,7 +63,12 @@ pub(crate) enum Cmd {
     },
     PutPage {
         page: Box<PageResult>,
+        aliases: Vec<String>,
         ttl_s: u64,
+        reply: oneshot::Sender<Result<(), FsmError>>,
+    },
+    InvalidatePages {
+        urls: Vec<String>,
         reply: oneshot::Sender<Result<(), FsmError>>,
     },
     KvPut {
@@ -81,6 +96,7 @@ pub(crate) enum Cmd {
     },
     ApiCacheGet {
         key: String,
+        max_age_s: Option<u64>,
         reply: oneshot::Sender<Result<Option<ApiCacheRow>, FsmError>>,
     },
     ApiCachePut {
@@ -94,6 +110,7 @@ pub(crate) enum Cmd {
     },
     ScholarGet {
         canonical_key_or_pid: String,
+        max_age_s: Option<u64>,
         reply: oneshot::Sender<Result<Option<ScholarlyWork>, FsmError>>,
     },
     ScholarPut {
@@ -159,9 +176,6 @@ pub(crate) enum Cmd {
     FtsIntegrityCheck {
         reply: oneshot::Sender<Result<(), FsmError>>,
     },
-    Close {
-        reply: oneshot::Sender<()>,
-    },
     #[cfg(test)]
     TestPanic {
         reply: oneshot::Sender<Result<(), FsmError>>,
@@ -204,10 +218,7 @@ impl ActorHandle {
             })?;
 
         match init_rx.recv() {
-            Ok(Ok(())) => Ok(Self {
-                tx,
-                thread: Some(thread),
-            }),
+            Ok(Ok(())) => Ok(Self { tx, thread }),
             Ok(Err(e)) => {
                 let _ = thread.join();
                 Err(e)
@@ -276,20 +287,13 @@ fn actor_main(
     }
 
     while let Some(cmd) = rx.blocking_recv() {
-        let keep_running = match catch_unwind(AssertUnwindSafe(|| dispatch_cmd(&mut state, cmd))) {
-            Ok(cont) => cont,
-            Err(payload) => {
-                error!(
-                    "{}: store actor caught panic during command dispatch: {}",
-                    state.cfg.db_path.display(),
-                    panic_payload_str(&payload)
-                );
-                let _ = state.conn.execute_batch("ROLLBACK;");
-                true
-            }
-        };
-        if !keep_running {
-            break;
+        if let Err(payload) = catch_unwind(AssertUnwindSafe(|| dispatch_cmd(&mut state, cmd))) {
+            error!(
+                "{}: store actor caught panic during command dispatch: {}",
+                state.cfg.db_path.display(),
+                panic_payload_str(&payload)
+            );
+            let _ = state.conn.execute_batch("ROLLBACK;");
         }
     }
 }
@@ -304,14 +308,24 @@ fn panic_payload_str(payload: &Box<dyn Any + Send>) -> &str {
     }
 }
 
-fn dispatch_cmd(state: &mut ActorState, cmd: Cmd) -> bool {
+fn dispatch_cmd(state: &mut ActorState, cmd: Cmd) {
     match cmd {
         Cmd::CacheSearch {
             fts_query,
             limit,
+            max_age_s,
+            accept,
             reply,
         } => {
-            let _ = reply.send(state.cache_search(&fts_query, limit));
+            let result = state.cache_search(
+                &fts_query,
+                limit,
+                max_age_s,
+                accept.as_deref(),
+                &reply,
+                false,
+            );
+            let _ = reply.send(result);
         }
         Cmd::GetPage {
             url,
@@ -320,13 +334,24 @@ fn dispatch_cmd(state: &mut ActorState, cmd: Cmd) -> bool {
         } => {
             let _ = reply.send(state.get_page(&url, max_age_s));
         }
-        Cmd::PutPage { page, ttl_s, reply } => {
-            let res = state.put_page(&page, ttl_s);
+        Cmd::PutPage {
+            page,
+            aliases,
+            ttl_s,
+            reply,
+        } => {
+            let res = state.put_page(&page, &aliases, ttl_s);
             let ok = res.is_ok();
             let _ = reply.send(res);
             if ok {
                 state.bump_writes();
             }
+        }
+        Cmd::InvalidatePages { urls, reply } => {
+            let res = state
+                .invalidate_pages(&urls)
+                .map_err(|e| FsmError::internal("store_invalidate_pages", e.to_string()));
+            let _ = reply.send(res);
         }
         Cmd::KvPut {
             session_id,
@@ -369,8 +394,12 @@ fn dispatch_cmd(state: &mut ActorState, cmd: Cmd) -> bool {
                 state.bump_writes();
             }
         }
-        Cmd::ApiCacheGet { key, reply } => {
-            let _ = reply.send(state.api_cache_get(&key));
+        Cmd::ApiCacheGet {
+            key,
+            max_age_s,
+            reply,
+        } => {
+            let _ = reply.send(state.api_cache_get(&key, max_age_s));
         }
         Cmd::ApiCachePut {
             key,
@@ -397,9 +426,10 @@ fn dispatch_cmd(state: &mut ActorState, cmd: Cmd) -> bool {
         }
         Cmd::ScholarGet {
             canonical_key_or_pid,
+            max_age_s,
             reply,
         } => {
-            let _ = reply.send(state.scholar_get(&canonical_key_or_pid));
+            let _ = reply.send(state.scholar_get(&canonical_key_or_pid, max_age_s));
         }
         Cmd::ScholarPut {
             canonical_key,
@@ -490,17 +520,12 @@ fn dispatch_cmd(state: &mut ActorState, cmd: Cmd) -> bool {
         Cmd::FtsIntegrityCheck { reply } => {
             let _ = reply.send(state.fts_integrity_check());
         }
-        Cmd::Close { reply } => {
-            let _ = reply.send(());
-            return false;
-        }
         #[cfg(test)]
         Cmd::TestPanic { reply } => {
             let _ = reply;
             panic!("synthetic actor panic for catch_unwind resilience test");
         }
     }
-    true
 }
 
 impl ActorState {
@@ -532,28 +557,33 @@ impl ActorState {
     // 1. pages & pages_fts
     // -----------------------------------------------------------------------
 
-    fn cache_search(&self, fts_query: &str, limit: u32) -> Result<Vec<CacheHit>, FsmError> {
-        if fts_query.trim().is_empty() || limit == 0 {
-            return Ok(Vec::new());
-        }
-        self.cache_search_inner(fts_query, limit, false)
-    }
-
-    fn cache_search_inner(
+    fn cache_search(
         &self,
         fts_query: &str,
         limit: u32,
+        max_age_s: Option<u64>,
+        accept: Option<&CacheHitFilter>,
+        reply: &CacheSearchReply,
         retrying: bool,
     ) -> Result<Vec<CacheHit>, FsmError> {
-        let now = now_unix_s();
+        if reply.is_closed() {
+            return Ok(Vec::new());
+        }
+        let (now, oldest) = cache_window(max_age_s);
         let run = || -> Result<Vec<CacheHit>, rusqlite::Error> {
-            // `LEFT JOIN` with `(p.id IS NULL OR p.expires_at > ?2)` ensures that
-            // if an orphaned ghost rowid exists in `pages_fts`, FTS5 evaluates
-            // `snippet()` against the missing external-content row and surfaces
-            // the desync error so we automatically rebuild and repair the index.
-            let mut stmt = self.conn.prepare(
+            // Stream FTS5's default BM25 order. Only orphaned postings need
+            // the external-content lookup in coalesce, surfacing index desync.
+            let mut ranked = self.conn.prepare_cached(
+                "SELECT p.id, coalesce(p.url, pages_fts.url), p.published_date
+                 FROM pages_fts
+                 LEFT JOIN pages p ON p.id = pages_fts.rowid
+                 WHERE pages_fts MATCH ?1
+                   AND (p.id IS NULL OR (p.expires_at > ?2 AND p.created_at >= ?3))
+                 ORDER BY pages_fts.rank",
+            )?;
+            // Highlight only accepted pages: snippet() tokenizes the body.
+            let mut detail = self.conn.prepare_cached(
                 "SELECT
-                    pages_fts.url,
                     pages_fts.title,
                     CASE
                         WHEN instr(snippet(pages_fts, 1, char(1), char(2), '', 16), char(1)) > 0
@@ -561,96 +591,99 @@ impl ActorState {
                         ELSE snippet(pages_fts, -1, '[', ']', '...', 16)
                     END AS snip,
                     pages_fts.author,
-                    p.published_date,
-                    pages_fts.sitename,
-                    p.id
+                    pages_fts.sitename
                  FROM pages_fts
-                 LEFT JOIN pages p ON p.id = pages_fts.rowid
-                 WHERE pages_fts MATCH ?1 AND (p.id IS NULL OR p.expires_at > ?2)
-                 ORDER BY bm25(pages_fts)
-                 LIMIT ?3",
+                 WHERE pages_fts MATCH ?1 AND pages_fts.rowid = ?2",
             )?;
-            let rows = stmt.query_map(params![fts_query, now, i64::from(limit)], |row| {
-                let url: String = row.get(0)?;
-                let title: String = row.get(1)?;
-                let snippet: String = row.get(2)?;
-                let author: Option<String> = row.get(3)?;
-                let date: Option<String> = row.get(4)?;
-                let sitename: Option<String> = row.get(5)?;
-                let page_id: Option<i64> = row.get(6)?;
-                Ok((page_id, url, title, snippet, author, date, sitename))
-            })?;
-
+            let mut rows = ranked.query(params![fts_query, now, oldest])?;
             let mut hits = Vec::new();
-            for row in rows {
-                let (page_id, url, title, snippet, author, date, sitename) = row?;
-                if page_id.is_none() {
+            while let Some(row) = rows.next()? {
+                if reply.is_closed() {
+                    break;
+                }
+                let id: i64 = row.get(0)?;
+                let url: String = row.get(1)?;
+                let date = row.get::<_, Option<String>>(2)?.filter(|s| !s.is_empty());
+                if accept.is_some_and(|f| !f(&url, date.as_deref())) {
                     continue;
                 }
-                let mut hit = CacheHit::new(url, title, snippet);
-                hit.author = author.filter(|s| !s.is_empty());
-                hit.date = date.filter(|s| !s.is_empty());
-                hit.sitename = sitename.filter(|s| !s.is_empty());
+                let hit = detail.query_row(params![fts_query, id], |r| {
+                    let title: String = r.get(0)?;
+                    let snippet: String = r.get(1)?;
+                    let mut hit = CacheHit::new(url, title, snippet);
+                    hit.author = r.get::<_, Option<String>>(2)?.filter(|s| !s.is_empty());
+                    hit.date = date;
+                    hit.sitename = r.get::<_, Option<String>>(3)?.filter(|s| !s.is_empty());
+                    Ok(hit)
+                })?;
                 hits.push(hit);
+                if hits.len() == limit as usize {
+                    break;
+                }
             }
             Ok(hits)
         };
 
         match run() {
             Ok(hits) => Ok(hits),
-            Err(err) => {
-                let msg = err.to_string();
-                if !retrying && !is_bad_match_query(&msg) {
+            // FTS5 reports a missing external-content row as SQLITE_CORRUPT_VTAB.
+            // Syntax errors, oversized expressions and busy readers never justify
+            // rebuilding the whole index on the single store thread.
+            Err(err)
+                if !retrying
+                    && !reply.is_closed()
+                    && err.sqlite_error_code() == Some(rusqlite::ErrorCode::DatabaseCorrupt) =>
+            {
+                warn!(
+                    "{}: rebuilding pages_fts index ({err})",
+                    self.cfg.db_path.display()
+                );
+                if let Err(rebuild_err) = self
+                    .conn
+                    .execute("INSERT INTO pages_fts(pages_fts) VALUES('rebuild')", [])
+                {
                     warn!(
-                        "{}: rebuilding pages_fts index ({msg})",
+                        "{}: pages_fts rebuild failed ({rebuild_err})",
                         self.cfg.db_path.display()
                     );
-                    if let Err(rebuild_err) = self
-                        .conn
-                        .execute("INSERT INTO pages_fts(pages_fts) VALUES('rebuild')", [])
-                    {
-                        warn!(
-                            "{}: pages_fts rebuild failed ({rebuild_err})",
-                            self.cfg.db_path.display()
-                        );
-                        return Ok(Vec::new());
-                    }
-                    return self.cache_search_inner(fts_query, limit, true);
+                    return Ok(Vec::new());
                 }
-                // Malformed FTS5 MATCH input returns empty rather than leaking SQLite text.
-                Ok(Vec::new())
+                self.cache_search(fts_query, limit, max_age_s, accept, reply, true)
             }
+            // Malformed FTS5 MATCH input returns empty without leaking SQLite text.
+            Err(_) => Ok(Vec::new()),
         }
     }
 
     fn get_page(&self, url: &str, max_age_s: Option<u64>) -> Result<Option<PageResult>, FsmError> {
-        if max_age_s == Some(0) {
-            return Ok(None);
-        }
+        let (now, oldest) = cache_window(max_age_s);
         let row = self
             .conn
-            .query_row(
+            .prepare_cached(
                 "SELECT url, title, content, author, published_date, sitename, media_type,
-                        method, tokens_estimated, created_at, expires_at, meta_json
-                 FROM pages WHERE url = ?1",
-                params![url],
-                |r| {
-                    Ok((
-                        r.get::<_, String>(0)?,
-                        r.get::<_, String>(1)?,
-                        r.get::<_, String>(2)?,
-                        r.get::<_, Option<String>>(3)?,
-                        r.get::<_, Option<String>>(4)?,
-                        r.get::<_, Option<String>>(5)?,
-                        r.get::<_, Option<String>>(6)?,
-                        r.get::<_, String>(7)?,
-                        r.get::<_, i64>(8)?,
-                        r.get::<_, i64>(9)?,
-                        r.get::<_, i64>(10)?,
-                        r.get::<_, Option<String>>(11)?,
-                    ))
-                },
+                        method, tokens_estimated, created_at, meta_json
+                 FROM pages WHERE id = coalesce(
+                    (SELECT id FROM pages WHERE url = ?1),
+                    (SELECT page_id FROM page_aliases
+                     WHERE url = ?1 AND expires_at > ?2 AND created_at >= ?3)
+                 ) AND expires_at > ?2 AND created_at >= ?3",
             )
+            .map_err(|e| FsmError::internal("store_get_page", e.to_string()))?
+            .query_row(params![url, now, oldest], |r| {
+                Ok((
+                    r.get::<_, String>(0)?,
+                    r.get::<_, String>(1)?,
+                    r.get::<_, String>(2)?,
+                    r.get::<_, Option<String>>(3)?,
+                    r.get::<_, Option<String>>(4)?,
+                    r.get::<_, Option<String>>(5)?,
+                    r.get::<_, Option<String>>(6)?,
+                    r.get::<_, String>(7)?,
+                    r.get::<_, i64>(8)?,
+                    r.get::<_, i64>(9)?,
+                    r.get::<_, Option<String>>(10)?,
+                ))
+            })
             .optional()
             .map_err(|e| FsmError::internal("store_get_page", e.to_string()))?;
 
@@ -665,23 +698,13 @@ impl ActorState {
             method_str,
             tokens_estimated,
             created_at,
-            expires_at,
             meta_json,
         )) = row
         else {
             return Ok(None);
         };
 
-        let now = now_unix_s();
-        if expires_at <= now {
-            return Ok(None);
-        }
         let age_s = now.saturating_sub(created_at).max(0) as u64;
-        if let Some(max_age) = max_age_s
-            && age_s > max_age
-        {
-            return Ok(None);
-        }
 
         let meta = meta_json
             .as_deref()
@@ -690,8 +713,13 @@ impl ActorState {
         let total_chars = meta
             .as_ref()
             .map_or_else(|| content.chars().count(), |m| m.total_chars);
-        let method = fetch_method_from_str(&method_str);
-        let mut page = PageResult::new(url, title, content, method);
+        // The cache already stores both counts. PageResult::new would rescan
+        // the entire body twice, even when the caller only needs metadata.
+        let mut page = PageResult::default();
+        page.url = url;
+        page.title = title;
+        page.content = content;
+        page.method = fetch_method_from_str(&method_str);
         page.tokens_estimated = tokens_estimated.max(0) as usize;
         page.total_chars = total_chars;
         page.author = author.filter(|s| !s.is_empty());
@@ -718,7 +746,28 @@ impl ActorState {
         Ok(Some(page))
     }
 
-    fn put_page(&self, page: &PageResult, ttl_s: u64) -> Result<(), FsmError> {
+    /// Older caches stored a full copy (including an FTS record) for every
+    /// literal fragment. Bound the prefix scan by the URL index. '$' is the
+    /// byte following '#' under SQLite's default binary collation.
+    fn clear_old_fragments(tx: &rusqlite::Transaction<'_>, url: &str) -> rusqlite::Result<()> {
+        tx.prepare_cached("DELETE FROM pages WHERE url >= ?1 || '#' AND url < ?1 || '$'")?
+            .execute([url])?;
+        Ok(())
+    }
+
+    fn invalidate_pages(&mut self, urls: &[String]) -> rusqlite::Result<()> {
+        let tx = self.conn.transaction()?;
+        for url in urls {
+            // Detach old redirects without deleting an unrelated former target.
+            // Removing a final page also clears its FTS row and dependent aliases.
+            tx.execute("DELETE FROM page_aliases WHERE url = ?1", [url])?;
+            tx.execute("DELETE FROM pages WHERE url = ?1", [url])?;
+            Self::clear_old_fragments(&tx, url)?;
+        }
+        tx.commit()
+    }
+
+    fn put_page(&self, page: &PageResult, aliases: &[String], ttl_s: u64) -> Result<(), FsmError> {
         let now = now_unix_s();
         let effective_ttl = if ttl_s == 0 {
             self.cfg.cache_ttl_s
@@ -757,8 +806,12 @@ impl ActorState {
 
         // Rowid-preserving UPSERT: `ON CONFLICT(url) DO UPDATE` keeps `pages.id`
         // stable and fires `pages_au`, keeping `pages_fts` strictly synchronized.
-        self.conn
-            .execute(
+        let tx = self
+            .conn
+            .unchecked_transaction()
+            .map_err(|e| FsmError::internal("store_page_tx", e.to_string()))?;
+        let page_id: i64 = tx
+            .query_row(
                 "INSERT INTO pages (
                     url, title, content, author, published_date, sitename, media_type,
                     method, tokens_estimated, created_at, expires_at, meta_json
@@ -774,7 +827,8 @@ impl ActorState {
                     tokens_estimated = excluded.tokens_estimated,
                     created_at = excluded.created_at,
                     expires_at = excluded.expires_at,
-                    meta_json = excluded.meta_json",
+                    meta_json = excluded.meta_json
+                 RETURNING id",
                 params![
                     page.url,
                     page.title,
@@ -789,9 +843,33 @@ impl ActorState {
                     expires_at,
                     meta_json,
                 ],
+                |row| row.get(0),
             )
             .map_err(|e| FsmError::internal("store_put_page", e.to_string()))?;
-        Ok(())
+
+        // A URL may stop redirecting or start redirecting elsewhere. Replace
+        // its old role in the same transaction as the new page and FTS entry.
+        for url in std::iter::once(&page.url).chain(aliases) {
+            Self::clear_old_fragments(&tx, url)
+                .map_err(|e| FsmError::internal("store_page_fragment", e.to_string()))?;
+        }
+        tx.execute("DELETE FROM page_aliases WHERE url = ?1", [&page.url])
+            .map_err(|e| FsmError::internal("store_page_unalias", e.to_string()))?;
+        for alias in aliases.iter().filter(|url| *url != &page.url) {
+            tx.execute("DELETE FROM pages WHERE url = ?1", [alias])
+                .map_err(|e| FsmError::internal("store_page_redirect", e.to_string()))?;
+            tx.execute(
+                "INSERT INTO page_aliases (url, page_id, created_at, expires_at)
+                 VALUES (?1, ?2, ?3, ?4) ON CONFLICT(url) DO UPDATE SET
+                    page_id = excluded.page_id,
+                    created_at = excluded.created_at,
+                    expires_at = excluded.expires_at",
+                params![alias, page_id, now, expires_at],
+            )
+            .map_err(|e| FsmError::internal("store_page_alias", e.to_string()))?;
+        }
+        tx.commit()
+            .map_err(|e| FsmError::internal("store_page_commit", e.to_string()))
     }
 
     // -----------------------------------------------------------------------
@@ -845,6 +923,12 @@ impl ActorState {
                 self.cfg.exec_kv_max_val_bytes
             )));
         }
+        let lru_cap = self.cfg.exec_kv_lru_max_bytes;
+        if lru_cap != 0 && raw_bytes as u64 > lru_cap {
+            return Err(FsmError::InvalidInput(format!(
+                "exec_kv value ({raw_bytes} serialized bytes) exceeds the entire cache budget of {lru_cap} bytes"
+            )));
+        }
 
         let compressed = zstd_compress(&raw_json)?;
 
@@ -887,7 +971,7 @@ impl ActorState {
         .map_err(|e| FsmError::internal("store_kv_put", e.to_string()))?;
 
         // Enforce 64 MiB LRU cap over sum(raw_bytes).
-        enforce_exec_kv_lru(&tx, self.cfg.exec_kv_lru_max_bytes, session_id, key)?;
+        enforce_exec_kv_lru(&tx, lru_cap, session_id, key)?;
 
         tx.commit()
             .map_err(|e| FsmError::internal("store_kv_commit", e.to_string()))?;
@@ -967,32 +1051,24 @@ impl ActorState {
         key: &str,
         max_age_s: Option<u64>,
     ) -> Result<Option<(SearchResponse, u64)>, FsmError> {
-        if max_age_s == Some(0) {
-            return Ok(None);
-        }
+        let (now, oldest) = cache_window(max_age_s);
         let row = self
             .conn
-            .query_row(
-                "SELECT payload_zstd, created_at, expires_at FROM search_cache WHERE cache_key = ?1",
-                params![key],
-                |r| Ok((r.get::<_, Vec<u8>>(0)?, r.get::<_, i64>(1)?, r.get::<_, i64>(2)?)),
+            .prepare_cached(
+                "SELECT payload_zstd, created_at FROM search_cache
+                 WHERE cache_key = ?1 AND expires_at > ?2 AND created_at >= ?3",
             )
+            .map_err(|e| FsmError::internal("store_search_get", e.to_string()))?
+            .query_row(params![key, now, oldest], |r| {
+                Ok((r.get::<_, Vec<u8>>(0)?, r.get::<_, i64>(1)?))
+            })
             .optional()
             .map_err(|e| FsmError::internal("store_search_get", e.to_string()))?;
 
-        let Some((compressed, created_at, expires_at)) = row else {
+        let Some((compressed, created_at)) = row else {
             return Ok(None);
         };
-        let now = now_unix_s();
-        if expires_at <= now {
-            return Ok(None);
-        }
         let age_s = now.saturating_sub(created_at).max(0) as u64;
-        if let Some(max_age) = max_age_s
-            && age_s > max_age
-        {
-            return Ok(None);
-        }
         let resp: SearchResponse = decode_json_zstd(&compressed, MAX_JSON_BLOB_BYTES)?;
         Ok(Some((resp, age_s)))
     }
@@ -1014,6 +1090,13 @@ impl ActorState {
         }
         let (compressed, _) = encode_json_zstd(resp)?;
         let now = now_unix_s();
+        // A background agent may augment the same search after its first
+        // response. Its remaining TTL starts now, but its age starts then.
+        let created_at = resp
+            .retrieved_at
+            .as_deref()
+            .and_then(|s| s.parse::<jiff::Timestamp>().ok())
+            .map_or(now, |t| t.as_second().min(now));
         let expires_at = now.saturating_add(ttl_s.min(i64::MAX as u64) as i64);
 
         self.conn
@@ -1026,7 +1109,7 @@ impl ActorState {
                     payload_zstd = excluded.payload_zstd,
                     created_at = excluded.created_at,
                     expires_at = excluded.expires_at",
-                params![key, resp.scope, resp.query, compressed, now, expires_at],
+                params![key, resp.scope, resp.query, compressed, created_at, expires_at],
             )
             .map_err(|e| FsmError::internal("store_search_put", e.to_string()))?;
         Ok(())
@@ -1036,31 +1119,28 @@ impl ActorState {
     // 4. api_cache
     // -----------------------------------------------------------------------
 
-    fn api_cache_get(&self, key: &str) -> Result<Option<ApiCacheRow>, FsmError> {
+    fn api_cache_get(
+        &self,
+        key: &str,
+        max_age_s: Option<u64>,
+    ) -> Result<Option<ApiCacheRow>, FsmError> {
+        let (now, oldest) = cache_window(max_age_s);
         let row = self
             .conn
-            .query_row(
-                "SELECT payload_zstd, etag, last_modified, expires_at
-                 FROM api_cache WHERE cache_key = ?1",
-                params![key],
-                |r| {
-                    Ok((
-                        r.get::<_, Vec<u8>>(0)?,
-                        r.get::<_, Option<String>>(1)?,
-                        r.get::<_, Option<String>>(2)?,
-                        r.get::<_, i64>(3)?,
-                    ))
-                },
+            .prepare_cached(
+                "SELECT payload_zstd, etag, last_modified
+                 FROM api_cache WHERE cache_key = ?1 AND expires_at > ?2 AND created_at >= ?3",
             )
+            .map_err(|e| FsmError::internal("store_api_get", e.to_string()))?
+            .query_row(params![key, now, oldest], |r| {
+                Ok((r.get::<_, Vec<u8>>(0)?, r.get(1)?, r.get(2)?))
+            })
             .optional()
             .map_err(|e| FsmError::internal("store_api_get", e.to_string()))?;
 
-        let Some((compressed, etag, last_mod, expires_at)) = row else {
+        let Some((compressed, etag, last_mod)) = row else {
             return Ok(None);
         };
-        if expires_at <= now_unix_s() {
-            return Ok(None);
-        }
         let raw = zstd_decompress_bounded(&compressed, MAX_API_BLOB_BYTES)?;
         Ok(Some((Bytes::from(raw), etag, last_mod)))
     }
@@ -1105,51 +1185,98 @@ impl ActorState {
     // 5. scholar_works
     // -----------------------------------------------------------------------
 
-    fn scholar_get(&self, canonical_key_or_pid: &str) -> Result<Option<ScholarlyWork>, FsmError> {
+    // Probe each identifier's index, including the canonical key. A publisher
+    // DOI can supersede an older preprint key, even in the same second.
+    const LATEST_SCHOLAR_ID: &str = "
+        SELECT rowid FROM scholar_works
+        WHERE rowid IN (
+            SELECT rowid FROM scholar_works WHERE canonical_key = ?1
+            UNION ALL SELECT rowid FROM scholar_works WHERE doi = ?2
+            UNION ALL SELECT rowid FROM scholar_works WHERE arxiv = ?3
+            UNION ALL SELECT rowid FROM scholar_works WHERE pmid = ?4
+            UNION ALL SELECT rowid FROM scholar_works WHERE openalex = ?5
+            UNION ALL SELECT rowid FROM scholar_works WHERE pmcid = ?6
+            UNION ALL SELECT rowid FROM scholar_works WHERE s2 = ?7
+        ) AND expires_at > ?8
+        ORDER BY updated_at DESC, rowid DESC LIMIT 1";
+
+    fn scholar_get(
+        &self,
+        canonical_key_or_pid: &str,
+        max_age_s: Option<u64>,
+    ) -> Result<Option<ScholarlyWork>, FsmError> {
         let query = canonical_key_or_pid.trim();
         if query.is_empty() {
             return Ok(None);
         }
-        let now = now_unix_s();
+        let (now, oldest) = cache_window(max_age_s);
 
-        // Fast path: exact canonical_key match.
-        let exact: Option<Vec<u8>> = self
+        static SQL: LazyLock<String> = LazyLock::new(|| {
+            format!(
+                "SELECT rowid, payload_zstd, pmcid IS NULL, s2 IS NULL FROM scholar_works
+                 WHERE rowid = ({}) AND updated_at >= ?9",
+                ActorState::LATEST_SCHOLAR_ID
+            )
+        });
+        let doi = normalize_doi(query);
+        let arxiv = normalize_arxiv(doi.as_deref().unwrap_or(query));
+        // Bare decimal IDs are PMIDs. Require the PMC marker on query input.
+        let pmcid = strip_prefix_ascii_ci(query, "pmc").and_then(|_| normalize_pmcid(query));
+        let row = self
             .conn
+            .prepare_cached(&SQL)
+            .map_err(|e| FsmError::internal("store_scholar_get", e.to_string()))?
             .query_row(
-                "SELECT payload_zstd FROM scholar_works
-                 WHERE canonical_key = ?1 AND expires_at > ?2",
-                params![query, now],
-                |r| r.get(0),
+                params![
+                    query,
+                    doi,
+                    arxiv,
+                    normalize_pmid(query),
+                    normalize_openalex(query),
+                    pmcid,
+                    normalize_s2(query),
+                    now,
+                    oldest,
+                ],
+                |r| {
+                    Ok((
+                        r.get::<_, i64>(0)?,
+                        r.get::<_, Vec<u8>>(1)?,
+                        r.get::<_, bool>(2)?,
+                        r.get::<_, bool>(3)?,
+                    ))
+                },
             )
             .optional()
             .map_err(|e| FsmError::internal("store_scholar_get", e.to_string()))?;
-
-        let blob = if let Some(b) = exact {
-            Some(b)
-        } else {
-            let doi = normalize_doi(query);
-            let arxiv = normalize_arxiv(query);
-            let pmid = normalize_pmid(query);
-            let openalex = normalize_openalex(query);
-            self.conn
-                .query_row(
-                    "SELECT payload_zstd FROM scholar_works
-                     WHERE expires_at > ?1 AND (
-                         doi = ?2 OR arxiv = ?3 OR pmid = ?4 OR openalex = ?5
-                     )
-                     ORDER BY updated_at DESC
-                     LIMIT 1",
-                    params![now, doi, arxiv, pmid, openalex],
-                    |r| r.get(0),
-                )
-                .optional()
-                .map_err(|e| FsmError::internal("store_scholar_get", e.to_string()))?
-        };
-
-        let Some(compressed) = blob else {
+        let Some((id, compressed, missing_pmcid, missing_s2)) = row else {
             return Ok(None);
         };
         let work: ScholarlyWork = decode_json_zstd(&compressed, MAX_JSON_BLOB_BYTES)?;
+
+        // Index legacy aliases only when their payload is already in hand.
+        // Guard against another process replacing the row during decoding.
+        let pmcid = work
+            .ids
+            .pmcid
+            .as_deref()
+            .filter(|_| missing_pmcid)
+            .and_then(normalize_pmcid);
+        let s2 = work
+            .ids
+            .s2
+            .as_deref()
+            .filter(|_| missing_s2)
+            .and_then(normalize_s2);
+        if (pmcid.is_some() || s2.is_some())
+            && let Err(e) = self.conn.execute(
+                "UPDATE scholar_works SET pmcid = coalesce(pmcid, ?1), s2 = coalesce(s2, ?2)
+                 WHERE rowid = ?3 AND payload_zstd = ?4",
+                params![pmcid, s2, id, compressed],
+            )
+        {
+            warn!("could not index cached scholarly work identifiers: {e}");
+        }
         Ok(Some(work))
     }
 
@@ -1185,31 +1312,43 @@ impl ActorState {
             });
         let pmid = work.ids.pmid.as_deref().and_then(normalize_pmid);
         let openalex = work.ids.openalex.as_deref().and_then(normalize_openalex);
+        let pmcid = work.ids.pmcid.as_deref().and_then(normalize_pmcid);
+        let s2 = work.ids.s2.as_deref().and_then(normalize_s2);
 
-        self.conn
-            .execute(
-                "INSERT INTO scholar_works (
-                    canonical_key, doi, arxiv, pmid, openalex, payload_zstd, updated_at, expires_at
-                 ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
-                 ON CONFLICT(canonical_key) DO UPDATE SET
-                    doi = excluded.doi,
-                    arxiv = excluded.arxiv,
-                    pmid = excluded.pmid,
-                    openalex = excluded.openalex,
-                    payload_zstd = excluded.payload_zstd,
-                    updated_at = excluded.updated_at,
-                    expires_at = excluded.expires_at",
-                params![
-                    canonical_key,
-                    doi,
-                    arxiv,
-                    pmid,
-                    openalex,
-                    compressed,
-                    now,
-                    expires_at,
-                ],
+        // Keep known lookup aliases when a refresh omits them. Select and
+        // replace in one statement so the inherited aliases are current and
+        // every write gets a fresh rowid for the same-second tie break.
+        static SQL: LazyLock<String> = LazyLock::new(|| {
+            format!(
+                "INSERT OR REPLACE INTO scholar_works (
+                    canonical_key, doi, arxiv, pmid, openalex, pmcid, s2,
+                    updated_at, expires_at, payload_zstd
+                 )
+                 SELECT incoming.canonical_key,
+                        coalesce(?2, previous.doi), coalesce(?3, previous.arxiv),
+                        coalesce(?4, previous.pmid), coalesce(?5, previous.openalex),
+                        coalesce(?6, previous.pmcid), coalesce(?7, previous.s2),
+                        ?8, ?9, ?10
+                 FROM (SELECT ?1 AS canonical_key) AS incoming
+                 LEFT JOIN scholar_works AS previous ON previous.rowid = ({})",
+                ActorState::LATEST_SCHOLAR_ID
             )
+        });
+        self.conn
+            .prepare_cached(&SQL)
+            .map_err(|e| FsmError::internal("store_scholar_put", e.to_string()))?
+            .execute(params![
+                canonical_key,
+                doi,
+                arxiv,
+                pmid,
+                openalex,
+                pmcid,
+                s2,
+                now,
+                expires_at,
+                compressed,
+            ])
             .map_err(|e| FsmError::internal("store_scholar_put", e.to_string()))?;
         Ok(())
     }
@@ -1356,7 +1495,7 @@ impl ActorState {
     fn health_load_all(&self) -> Result<Vec<HealthRecord>, FsmError> {
         let mut stmt = self
             .conn
-            .prepare(
+            .prepare_cached(
                 "SELECT source_id, state, failures, benched_until, last_error, updated_at
                  FROM health_state ORDER BY source_id",
             )
@@ -1507,9 +1646,13 @@ impl ActorState {
         let mut stmt = self
             .conn
             .prepare(
-                "SELECT url FROM pages
-                 WHERE url LIKE ?1 ESCAPE '\\' AND expires_at > ?2
-                 ORDER BY created_at DESC
+                "SELECT url FROM (
+                    SELECT url, created_at FROM pages
+                    WHERE url LIKE ?1 ESCAPE '\\' AND expires_at > ?2
+                    UNION ALL
+                    SELECT a.url, a.created_at FROM page_aliases a JOIN pages p ON p.id = a.page_id
+                    WHERE a.url LIKE ?1 ESCAPE '\\' AND a.expires_at > ?2 AND p.expires_at > ?2
+                 ) ORDER BY created_at DESC
                  LIMIT ?3",
             )
             .map_err(|e| FsmError::internal("store_complete_urls", e.to_string()))?;
@@ -1581,6 +1724,11 @@ impl ActorState {
             .map_err(|e| FsmError::internal("store_maintain", e.to_string()))?;
             tx.execute("DELETE FROM pages WHERE expires_at <= ?1", params![now])
                 .map_err(|e| FsmError::internal("store_maintain", e.to_string()))?;
+            tx.execute(
+                "DELETE FROM page_aliases WHERE expires_at <= ?1",
+                params![now],
+            )
+            .map_err(|e| FsmError::internal("store_maintain", e.to_string()))?;
             tx.execute("DELETE FROM api_cache WHERE expires_at <= ?1", params![now])
                 .map_err(|e| FsmError::internal("store_maintain", e.to_string()))?;
             tx.execute(
@@ -1698,33 +1846,20 @@ fn enforce_exec_kv_lru(
         return Ok(());
     }
 
-    // Fetch LRU candidates oldest first; avoid evicting the just-written entry unless unavoidable.
-    let victims: Vec<(String, String, i64)> = {
-        let mut stmt = tx
-            .prepare(
-                "SELECT session_id, key, raw_bytes FROM exec_kv
-                 ORDER BY updated_at ASC, rowid ASC",
-            )
-            .map_err(|e| FsmError::internal("store_kv_lru", e.to_string()))?;
-        let rows = stmt
-            .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
-            .map_err(|e| FsmError::internal("store_kv_lru", e.to_string()))?;
-        rows.collect::<Result<Vec<_>, _>>()
-            .map_err(|e| FsmError::internal("store_kv_lru", e.to_string()))?
-    };
-
-    for (sess, key, bytes) in victims {
-        if total <= cap {
-            break;
-        }
-        if !keep_key.is_empty() && sess == keep_session && key == keep_key {
-            continue;
-        }
-        tx.execute(
-            "DELETE FROM exec_kv WHERE session_id = ?1 AND key = ?2",
-            params![sess, key],
+    // The LRU index can find a victim directly. Avoid copying every session
+    // and key into memory when the new value only displaces one old entry.
+    let mut evict = tx
+        .prepare_cached(
+            "DELETE FROM exec_kv WHERE rowid = (
+                 SELECT rowid FROM exec_kv WHERE session_id <> ?1 OR key <> ?2
+                 ORDER BY updated_at ASC, rowid ASC LIMIT 1
+             ) RETURNING raw_bytes",
         )
         .map_err(|e| FsmError::internal("store_kv_lru", e.to_string()))?;
+    while total > cap {
+        let bytes: i64 = evict
+            .query_row(params![keep_session, keep_key], |r| r.get(0))
+            .map_err(|e| FsmError::internal("store_kv_lru", e.to_string()))?;
         total = total.saturating_sub(bytes);
     }
     Ok(())
@@ -1890,6 +2025,7 @@ mod tests {
 
         let (reply_tx, mut reply_rx) = oneshot::channel();
         let cmd = Cmd::PutPage {
+            aliases: Vec::new(),
             page: Box::new(PageResult::new(
                 "https://example.com/m2",
                 "M2",

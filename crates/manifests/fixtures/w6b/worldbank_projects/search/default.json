@@ -1,0 +1,29 @@
+{
+  "version": 1,
+  "source": "worldbank_projects",
+  "op": "search",
+  "recordedAt": "2026-12-31T09:25:56Z",
+  "exchanges": [
+    {
+      "request": {
+        "method": "GET",
+        "url": "https://search.worldbank.org/api/v3/projects?fl=id%2Cproject_name%2Cregionname%2Cboardapprovaldate%2Ccountryname%2Cstatus%2Ctotalamt&format=json&rows=2&qterm=Shanghai",
+        "headersSubset": {
+          "accept": "application/json"
+        },
+        "bodySha256": null
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "content-type",
+            "text/plain; charset=utf-8"
+          ]
+        ],
+        "bodyText": "{\"rows\":2,\"os\":\"0\",\"page\":\"1\",\"total\":\"30\",\"projects\":{\"P158124\":{\"id\":\"P158124\",\"proj_id\":\"P158124\",\"boardapprovaldate\":\"2019-05-21T00:00:00Z\",\"totalamt\":\"62763264\",\"regionname\":\"East Asia and Pacific\",\"project_abstract\":\"The project development objective of the Green Urban Financing and Innovation Project is to increase access to sustainable, long-term financing for selected green urban investments benefiting local governments in the Yangtze River Delta Region.It has three components. First component, Facility Credit Line will provide initial low-cost long-term funding and accelerate the Shanghai Green Urban Financing and Services Co., Ltd (FSC) facility start-up.This component will finance the debt arm of the facility (that is, the on-lending function) at the onset of the project and will focus on covering construction risks in the early period of subproject execution;  Second component, Credit Enhancement for Risk Management will enhance the credit capacity of the FSC by enabling the company to withdraw funds when its sub projects fail to fulfil their repayment obligation to the FSC on a due date as a result of liquidity shortfall; Third component, Institutional Strengthening and Project Management supporting capacity building within the Facility to scale up operations, technical assistance and knowledge sharing.It will support the setting up of a fully staffed entity with trained personnel in all departments; ramped-up functions (including business development, financial structuring departments, and technical operational departments) that would support clients in subproject identification; planning and preparation; and obtaining of credit rating and green bond principle certification for the facility.\",\"status\":\"Closed\",\"project_name\":\"Green Urban Financing and Innovation Project\",\"countryname\":\"People's Republic of China\"},\"P127035\":{\"id\":\"P127035\",\"proj_id\":\"P127035\",\"boardapprovaldate\":\"2013-03-20T00:00:00Z\",\"totalamt\":\"100000000\",\"regionname\":\"East Asia and Pacific\",\"project_abstract\":\"The higher-level global environment objective of the Green Energy for Low-Carbon City Project in Shanghai Project for China is to support Shanghai's low-carbon city development by promoting green energy schemes, with a focus on Changning district. The project has two components: a) a technical assistance and incremental support for near zero-emission buildings component funded by a Global Environment Facility (GEF) grant; and b) a low carbon investments component funded by an International Bank for Reconstruction and Development (IBRD) loan. The GEF component will primarily provide technical assistance and capacity building activities on policies, financing mechanisms, business models of the key abatement options identified in the abatement cost curve (green energy buildings, clean energy supply, and green transport) to support the Changning district government achieving its carbon intensity reduction target. It will also cover part of the incremental cost for a pilot near zero-emission building. The IBRD loan will focus on low carbon investments in buildings as the bulk of emission reductions in Changning district will come from building retrofit.\",\"status\":\"Closed\",\"project_name\":\"Green Energy Schemes for Low-carbon City in Shanghai, China\",\"countryname\":\"People's Republic of China\"}},\"facets\":{}}",
+        "bodyB64": null
+      }
+    }
+  ]
+}

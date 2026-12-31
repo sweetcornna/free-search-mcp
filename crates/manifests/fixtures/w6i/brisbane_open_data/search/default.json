@@ -1,0 +1,33 @@
+{
+  "version": 1,
+  "source": "brisbane_open_data",
+  "op": "search",
+  "recordedAt": "2026-12-31T09:27:21Z",
+  "exchanges": [
+    {
+      "request": {
+        "method": "GET",
+        "url": "https://data.brisbane.qld.gov.au/api/explore/v2.1/catalog/datasets?where=search%28*%2C%22bicycle%22%29&limit=2",
+        "headersSubset": {
+          "accept": "application/json"
+        },
+        "bodySha256": null
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "content-type",
+            "application/json; charset=utf-8"
+          ],
+          [
+            "cache-control",
+            "no-cache, no-store, max-age=0, must-revalidate"
+          ]
+        ],
+        "bodyText": "{\"total_count\":6,\"results\":[{\"dataset_id\":\"cp14-bicycle-network-overlay\",\"metas\":{\"default\":{\"title\":\"City Plan 2014 — Bicycle network overlay\",\"description\":\"<div style=\\\"text-align:Left;\\\"><div><div><p style=\\\"margin:0 0 7 0;\\\"><span>Brisbane City Plan 2014 is Brisbane City Council's plan for the future development of Brisbane. Brisbane City Plan 2014 is regularly updated with new or amended information. To stay informed about City Plan, including proposed amendments and to receive other Council planning and development updates, you can <a href=\\\"http://ems.gs/3yrm0hVcJHm\\\">register your interest</a>.</span></p></div></div></div>\",\"modified\":\"2026-12-18T00:58:58+00:00\",\"publisher\":\"Brisbane City Council\",\"records_count\":3508}}},{\"dataset_id\":\"bikeway-counts\",\"metas\":{\"default\":{\"title\":\"Bikeway counts\",\"description\":\"<p>Brisbane City Council automated and manual bike and pedestrian, bikeway and cycling monitoring data. Used to capture cycleway patronage and support bikeway planning.</p>\",\"modified\":\"2026-06-16T05:15:16+00:00\",\"publisher\":\"Brisbane City Council\",\"records_count\":1461}}}]}",
+        "bodyB64": null
+      }
+    }
+  ]
+}

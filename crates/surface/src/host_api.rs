@@ -31,7 +31,7 @@ pub static HOST_API: &[HostFn] = &[
     HostFn::new(
         "web.search",
         "search(q: string, o?: {scope?: string; sources?: string[]; freshness?: \"day\"|\"week\"|\"month\"|\"year\"; domains?: string[]; lang?: string; limit?: number; maxAgeHours?: number}): Promise<SearchResponse>",
-        "Keyless multi-engine search across web, vertical scopes, cache, or catalog.",
+        "Search live sources or the local cache. For the source catalog use catalog.search.",
         "const res = await web.search(\"rust async\", {scope: \"docs\", limit: 5});",
     )
     .with_in_description(true)
@@ -46,7 +46,7 @@ pub static HOST_API: &[HostFn] = &[
     .with_egress(true),
     HostFn::new(
         "web.fetchBatch",
-        "fetchBatch(urls: string[], o?: {render?: \"auto\"|\"http\"|\"browser\"; maxConcurrency?: number}): Promise<PageResult[]>; // <=20 URLs",
+        "fetchBatch(urls: string[], o?: {render?: \"auto\"|\"http\"|\"browser\"; maxConcurrency?: number; forceRefresh?: boolean; maxAgeHours?: number}): Promise<PageResult[]>; // <=20 URLs",
         "Fetch up to 20 public http(s) URLs concurrently.",
         "const pages = await web.fetchBatch([\"https://a.example\", \"https://b.example\"]);",
     )
@@ -70,7 +70,7 @@ pub static HOST_API: &[HostFn] = &[
     .with_egress(true),
     HostFn::new(
         "web.research",
-        "research(q: string, o?: {depth?: number; scope?: string; freshness?: string; domains?: string[]; lang?: string}): Promise<ResearchBrief>; // depth 1..8",
+        "research(q: string, o?: {depth?: number; scope?: string; sources?: string[]; maxAgeHours?: number; freshness?: string; domains?: string[]; lang?: string}): Promise<ResearchBrief>; // depth 1..8",
         "Search and fetch top pages (depth 1..8, default 3) into one ResearchBrief.",
         "const brief = await web.research(\"sqlite fts5 unicode61\", {depth: 3});",
     )
@@ -95,7 +95,7 @@ pub static HOST_API: &[HostFn] = &[
     // ---- scholar ----
     HostFn::new(
         "scholar.search",
-        "search(q: string, o?: {subscope?: string; sources?: string[]; sort?: \"relevance\"|\"citations\"|\"recent\"; yearFrom?: number; yearTo?: number; oaOnly?: boolean; limit?: number}): Promise<WorkResult>",
+        "search(q: string, o?: {subscope?: string; sources?: string[]; sort?: \"relevance\"|\"citations\"|\"recent\"; yearFrom?: number; yearTo?: number; oaOnly?: boolean; limit?: number; domains?: string[]; freshness?: \"day\"|\"week\"|\"month\"|\"year\"; lang?: string; maxAgeHours?: number}): Promise<WorkResult>",
         "Federated keyless-first academic search returning merged, deduplicated ScholarlyWork records.",
         "const res = await scholar.search(\"transformer attention\", {subscope: \"cs\", limit: 5});",
     )
@@ -244,7 +244,7 @@ pub static HOST_API: &[HostFn] = &[
     HostFn::new(
         "catalog.search",
         "search(q: string, o?: {group?: string; capability?: string; keylessOnly?: boolean; limit?: number}): Promise<CatalogHit[]>",
-        "Zero-network BM25 + fuzzy search over 300+ sources, 18 protocol adapters, and exec host APIs.",
+        "Offline search for sources, protocol adapters, and exec host APIs by name, alias or topic.",
         "const hits = await catalog.search(\"clinical trials\", {keylessOnly: true, limit: 5});",
     )
     .with_in_description(true)
@@ -342,6 +342,7 @@ pub fn render_kind_for_host_fn(name: &str) -> Option<RenderKind> {
         "ResearchBrief" => Some(RenderKind::ResearchBrief),
         "CitationGraph" => Some(RenderKind::CitationGraph),
         "CatalogHit[]" => Some(RenderKind::CatalogList),
+        "CacheHit[]" => Some(RenderKind::CacheList),
         "InlineImage" => Some(RenderKind::InlineImage),
         "AskResponse" => Some(RenderKind::AskResponse),
         _ => None,
@@ -379,14 +380,14 @@ interface SearchResponse { query: string; scope: string; results: Hit[]; lead?: 
 interface AskPassage { text: string; title: string; url: string; date?: string; source?: string; cacheAgeS?: number; score: number; }
 interface AskSource { title: string; url: string; date?: string; source?: string; cacheAgeS?: number; }
 interface AskResponse { question: string; mode: string; answer?: string; passages: AskPassage[]; sources: AskSource[]; retrievedAt: string; cacheAgeS?: number; elapsedMs: number; partial: boolean; dateNote?: string; backend?: string; model?: string; steps?: number; agentError?: string; notes: string[]; }
-interface PageResult { url: string; title: string; content: string; method: \"http\"|\"browser\"|\"cache\"|\"document\"|\"asset\"; tokensEstimated: number; totalChars: number; truncated: boolean; publishedDate?: string; author?: string; sitename?: string; mediaType?: string; bytes?: number; width?: number; height?: number; sha256?: string; retrievedAt: string; cacheAgeS?: number; }
+interface PageResult { url: string; originalUrl?: string; title: string; content: string; method: \"http\"|\"browser\"|\"cache\"|\"document\"|\"asset\"; tokensEstimated: number; totalChars: number; truncated: boolean; publishedDate?: string; author?: string; sitename?: string; mediaType?: string; bytes?: number; width?: number; height?: number; sha256?: string; retrievedAt: string; cacheAgeS?: number; }
 interface ResearchBrief { query: string; search: SearchResponse; pages: PageResult[]; dateNote?: string; tokensEstimated: number; }
 interface InlineImage { url: string; mediaType: string; bytes: number; width?: number; height?: number; sha256: string; }
 interface HttpResponse { url: string; status: number; headers: Record<string,string>; body: string; json?: any; truncated: boolean; }
 interface StructuredMeta { url: string; jsonLd: any[]; opengraph: Record<string,string>; microdata: any[]; metaFallback: Record<string,string>; hint?: string; }
 interface CompareItem { url: string; title?: string; publishedDate?: string; excerpt?: string; truncated?: boolean; error?: string; }
 interface DownloadResult { url: string; savedPath: string; mediaType: string; bytes: number; sha256: string; expiresInHours: number; width?: number; height?: number; }
-interface DocSlice { source: string; format: string; title?: string; content: string; pages?: number; start: number; returnedChars: number; totalChars: number; truncated: boolean; tokensEstimated: number; }
+interface DocSlice { source: string; finalUrl?: string; format: string; title?: string; content: string; pages?: number; start: number; returnedChars: number; totalChars: number; truncated: boolean; tokensEstimated: number; }
 interface DocOutline { source: string; format: string; title?: string; pages?: number; sections: {title: string; level: number; startChar: number; page?: number}[]; sheets?: {name: string; rows: number; cols: number}[]; }
 interface WorkIds { doi?: string; arxiv?: string; pmid?: string; pmcid?: string; openalex?: string; s2?: string; dblp?: string; openaire?: string; }
 interface ScholarlyWork { title: string; authors: {name: string; orcid?: string; affiliation?: string}[]; year?: number; publishedDate?: string; venue?: string; workType: string; ids: WorkIds; abstractText?: string; citedBy?: number; citedBySource?: string; influentialCitations?: number; oa?: {status: string; url?: string; pdfUrl?: string; structuredFormat?: \"jats\"|\"bioc\"|\"html5\"; license?: string}; retracted: boolean; retractionReason?: string; versions: {kind: \"preprint\"|\"published\"; doi?: string; arxiv?: string; url: string}[]; url: string; sources: string[]; }

@@ -1,0 +1,29 @@
+{
+  "version": 1,
+  "source": "nasa_images",
+  "op": "search",
+  "recordedAt": "2026-12-31T09:22:03Z",
+  "exchanges": [
+    {
+      "request": {
+        "method": "GET",
+        "url": "https://images-api.nasa.gov/search?media_type=image&page_size=2&q=moon",
+        "headersSubset": {
+          "accept": "application/json"
+        },
+        "bodySha256": null
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "content-type",
+            "application/json"
+          ]
+        ],
+        "bodyText": "{\"collection\":{\"version\":\"1.1\",\"href\":\"http://images-api.nasa.gov/search?media_type=image&page_size=2&q=moon\",\"items\":[{\"href\":\"https://images-assets.nasa.gov/image/PIA12235/collection.json\",\"data\":[{\"center\":\"JPL\",\"date_created\":\"2009-09-24T18:00:22Z\",\"description\":\"Nearside of the Moon\",\"description_508\":\"Nearside of the Moon\",\"keywords\":[\"Moon\",\"Chandrayaan-1\"],\"media_type\":\"image\",\"nasa_id\":\"PIA12235\",\"secondary_creator\":\"ISRO/NASA/JPL-Caltech/Brown Univ.\",\"title\":\"Nearside of the Moon\"}],\"links\":[{\"href\":\"https://images-assets.nasa.gov/image/PIA12235/PIA12235~medium.jpg\",\"rel\":\"alternate\",\"render\":\"image\",\"width\":1280,\"size\":114000,\"height\":896},{\"href\":\"https://images-assets.nasa.gov/image/PIA12235/PIA12235~small.jpg\",\"rel\":\"alternate\",\"render\":\"image\",\"width\":640,\"size\":33000,\"height\":448},{\"href\":\"https://images-assets.nasa.gov/image/PIA12235/PIA12235~thumb.jpg\",\"rel\":\"preview\",\"render\":\"image\",\"width\":640,\"size\":33000,\"height\":448},{\"href\":\"https://images-assets.nasa.gov/image/PIA12235/PIA12235~orig.jpg\",\"rel\":\"canonical\",\"render\":\"image\",\"height\":1400,\"width\":2000,\"size\":249000}]},{\"href\":\"https://images-assets.nasa.gov/image/PIA13517/collection.json\",\"data\":[{\"center\":\"JPL\",\"date_created\":\"2010-09-10T22:24:40Z\",\"description\":\"Color of the Moon\",\"description_508\":\"Color of the Moon\",\"keywords\":[\"Moon\",\"Lunar Reconnaissance Orbiter LRO\"],\"media_type\":\"image\",\"nasa_id\":\"PIA13517\",\"secondary_creator\":\"NASA/GSFC/Arizona State University\",\"title\":\"Color of the Moon\"}],\"links\":[{\"href\":\"https://images-assets.nasa.gov/image/PIA13517/PIA13517~small.jpg\",\"rel\":\"alternate\",\"render\":\"image\",\"width\":640,\"size\":70000,\"height\":640},{\"href\":\"https://images-assets.nasa.gov/image/PIA13517/PIA13517~thumb.jpg\",\"rel\":\"preview\",\"render\":\"image\",\"width\":640,\"size\":70000,\"height\":640},{\"href\":\"https://images-assets.nasa.gov/image/PIA13517/PIA13517~orig.jpg\",\"rel\":\"canonical\",\"render\":\"image\",\"height\":800,\"width\":800,\"size\":104000}]}],\"metadata\":{\"total_hits\":20403},\"links\":[{\"rel\":\"next\",\"prompt\":\"Next\",\"href\":\"http://images-api.nasa.gov/search?media_type=image&page_size=2&q=moon&page=2\"}]}}",
+        "bodyB64": null
+      }
+    }
+  ]
+}

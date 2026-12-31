@@ -1,0 +1,33 @@
+{
+  "version": 1,
+  "source": "idfm_open_data",
+  "op": "search",
+  "recordedAt": "2026-12-31T09:25:17Z",
+  "exchanges": [
+    {
+      "request": {
+        "method": "GET",
+        "url": "https://data.iledefrance-mobilites.fr/api/explore/v2.1/catalog/datasets?where=search%28*%2C%22metro%22%29&limit=2",
+        "headersSubset": {
+          "accept": "application/json"
+        },
+        "bodySha256": null
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "content-type",
+            "application/json; charset=utf-8"
+          ],
+          [
+            "cache-control",
+            "public, max-age=60"
+          ]
+        ],
+        "bodyText": "{\"total_count\":21,\"results\":[{\"dataset_id\":\"schema_trace-fer-pf\",\"metas\":{\"default\":{\"title\":\"Tracés schématiques du réseau de transport ferré d'Ile-de-France (petit format)\",\"description\":\"<p>\\n\\tCouche schématique décrivant le tracé des lignes de Train, de RER et de Val (mais pas les lignes de métro, de tramways, et de funiculaire) ouvertes  aux voyageurs en Île-de-France (petit format).\\n</p>\",\"modified\":\"2024-02-02T15:04:59+00:00\",\"publisher\":\"Île-de-France Mobilités\",\"records_count\":871}}},{\"dataset_id\":\"schema_trace_fermetrotram-gf\",\"metas\":{\"default\":{\"title\":\"Tracés schématiques du réseau de transport ferré d'Ile-de-France (grand format)\",\"description\":\"<p>\\n\\tCouche schématique décrivant le tracé des lignes de Train, de RER, de  métro, de tramways, de val et de funiculaire ouvertes  aux voyageurs en  Île-de-France (grand format).\\n</p>\",\"modified\":\"2024-01-17T08:45:57+00:00\",\"publisher\":\"Île-de-France Mobilités\",\"records_count\":1514}}}]}",
+        "bodyB64": null
+      }
+    }
+  ]
+}

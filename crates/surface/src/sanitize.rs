@@ -1,7 +1,7 @@
 //! Untrusted-text sanitization, anti-spoofing delimiter escaping, date/age crumbs,
 //! FTS5 syntax hints, and hard token-budget capping.
 
-use fsm_core::text::{clip_chars, estimate_tokens, truncate_to_tokens};
+use fsm_core::text::{clip_chars, truncate_to_tokens};
 use regex::Regex;
 use std::sync::LazyLock;
 
@@ -123,38 +123,12 @@ pub(crate) fn sanitize_url(raw: &str) -> String {
     }
 }
 
-/// Hard token cap: guarantees `estimate_tokens(&result) <= max_tokens` for every
-/// `max_tokens` (including tiny values `< 8` where `truncate_to_tokens` markers alone
-/// would exceed the budget).
+/// No Unicode scalar costs more tokens than the bytes in its UTF-8 encoding.
 pub(crate) fn cap_to_tokens(text: &str, max_tokens: usize) -> String {
-    if max_tokens == 0 {
-        return String::new();
-    }
-    if estimate_tokens(text) <= max_tokens {
+    if text.len() <= max_tokens {
         return text.to_owned();
     }
-    let cut = truncate_to_tokens(text, max_tokens);
-    if cut.tokens <= max_tokens {
-        return cut.text;
-    }
-    // Tiny budget fallback (< 8 tokens): fit the longest char prefix + "…" (cost 1 token).
-    let marker = "…";
-    let marker_tokens = estimate_tokens(marker);
-    if max_tokens <= marker_tokens {
-        return marker.to_owned();
-    }
-    let total = text.chars().count();
-    let (mut lo, mut hi) = (0usize, total);
-    while lo < hi {
-        let mid = (lo + hi).div_ceil(2);
-        let candidate = format!("{}{marker}", clip_chars(text, mid));
-        if estimate_tokens(&candidate) <= max_tokens {
-            lo = mid;
-        } else {
-            hi = mid - 1;
-        }
-    }
-    format!("{}{marker}", clip_chars(text, lo).trim_end())
+    truncate_to_tokens(text, max_tokens).text
 }
 
 /// Human-friendly coarse cache age phrase (`formatting.py::_age_phrase`).

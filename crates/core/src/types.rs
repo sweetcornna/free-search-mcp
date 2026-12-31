@@ -76,6 +76,41 @@ impl Hit {
             ..Self::default()
         }
     }
+
+    /// Project protocol and untyped records using the first populated field.
+    /// Some providers send a null or blank primary field alongside a valid alias.
+    pub fn from_record(record: &Value, source: &str, kind: HitKind) -> Option<Self> {
+        let object = record.as_object()?;
+        let field = |keys: &[&str]| {
+            keys.iter()
+                .filter_map(|key| object.get(*key).and_then(Value::as_str))
+                .map(str::trim)
+                .find(|s| !s.is_empty())
+        };
+        let url = field(&["url", "link", "html_url", "href"]).unwrap_or_default();
+        let title = field(&["title", "name", "label"]).unwrap_or(url);
+        if title.is_empty() {
+            return None;
+        }
+        let mut hit = Self::new(title, url);
+        hit.snippet = field(&["snippet", "description", "summary", "abstract"])
+            .unwrap_or_default()
+            .to_owned();
+        hit.date = field(&[
+            "date",
+            "published",
+            "publishedDate",
+            "published_date",
+            "updated",
+            "modified",
+        ])
+        .map(str::to_owned);
+        hit.date_source = hit.date.as_ref().map(|_| "api".to_owned());
+        hit.source = source.to_owned();
+        hit.sources.push(source.to_owned());
+        hit.kind = kind;
+        Some(hit)
+    }
 }
 
 /// Result of `search` / `web.search`.
@@ -300,6 +335,9 @@ impl SearchResponse {
 #[non_exhaustive]
 pub struct PageResult {
     pub url: String,
+    /// Original search hit when a research page resolved to another URL.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub original_url: Option<String>,
     pub title: String,
     pub content: String,
     pub method: FetchMethod,
@@ -337,11 +375,12 @@ impl PageResult {
         method: FetchMethod,
     ) -> Self {
         let content = content.into();
+        let (total_chars, tokens_estimated) = crate::text::measure_text(&content);
         Self {
             url: url.into(),
             title: title.into(),
-            total_chars: content.chars().count(),
-            tokens_estimated: crate::text::estimate_tokens(&content),
+            total_chars,
+            tokens_estimated,
             content,
             method,
             ..Self::default()
@@ -524,7 +563,11 @@ impl DownloadResult {
 #[serde(rename_all = "camelCase")]
 #[non_exhaustive]
 pub struct DocSlice {
+    /// Original source used for pagination, including local paths.
     pub source: String,
+    /// Effective HTTP(S) URL when a remote read was redirected.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub final_url: Option<String>,
     pub format: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub title: Option<String>,
@@ -545,11 +588,12 @@ impl DocSlice {
         content: impl Into<String>,
     ) -> Self {
         let content = content.into();
+        let (returned_chars, tokens_estimated) = crate::text::measure_text(&content);
         Self {
             source: source.into(),
             format: format.into(),
-            returned_chars: content.chars().count(),
-            tokens_estimated: crate::text::estimate_tokens(&content),
+            returned_chars,
+            tokens_estimated,
             content,
             ..Self::default()
         }

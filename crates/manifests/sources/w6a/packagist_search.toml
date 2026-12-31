@@ -1,0 +1,41 @@
+id = "packagist_search"
+name = "Packagist Composer Search"
+summary = "Search the PHP Composer package directory by name or description, including projects with unknown vendor names."
+aliases = ["composer search", "PHP packages", "packagist.org", "PHP 扩展包"]
+home_url = "https://packagist.org/"
+tier = 1
+scopes = ["code"]
+caps = ["search"]
+transport = "plain"
+pool_role = "scope_only"
+limits = { rps = 2.0, burst = 4, concurrency = 2, timeout_ms = 6000, cache_ttl_s = 21600, host_bucket = "packagist.org" }
+
+[op.search]
+summary = "Search Packagist for Composer packages with repository links and usage statistics."
+method = "GET"
+url = "https://packagist.org/search.json"
+headers = { Accept = "application/json" }
+response = "json"
+returns = "records"
+probe = { params = { query = "monolog", limit = 3 }, min_results = 2, fixture = "fixtures/w6a/packagist_search/search/default.json" }
+examples = ['source.call("packagist_search.search", { query: "monolog", limit: 3 })']
+
+[op.search.params]
+query = { type = "string", required = true, to = "q", doc = "PHP package name, vendor or description keywords" }
+limit = { type = "int", default = 10, min = 1, max = 100, to = "per_page", doc = "Maximum results to return" }
+type = { type = "string", doc = "Optional Composer package type, e.g. library" }
+page = { type = "int", min = 1, doc = "One-based results page" }
+
+[op.search.map]
+error = ".error"
+items = '''.results[] | select(.name and .url) | {
+  name, url, repository, downloads,
+  favorites: .favers,
+  description: (.description // "" | collapse_ws),
+  abandoned: (.abandoned // false)
+}'''
+hit = '''{
+  title: .name,
+  url,
+  snippet: ((if .abandoned then "Abandoned · " else "" end) + .description)[0:280]
+}'''

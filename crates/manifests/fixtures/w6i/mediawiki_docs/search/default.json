@@ -1,0 +1,33 @@
+{
+  "version": 1,
+  "source": "mediawiki_docs",
+  "op": "search",
+  "recordedAt": "2026-12-31T09:24:00Z",
+  "exchanges": [
+    {
+      "request": {
+        "method": "GET",
+        "url": "https://www.mediawiki.org/w/api.php?action=query&list=search&srsearch=Parser&srlimit=2&format=json",
+        "headersSubset": {
+          "accept": "application/json"
+        },
+        "bodySha256": null
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "cache-control",
+            "private, must-revalidate, max-age=0"
+          ],
+          [
+            "content-type",
+            "application/json; charset=utf-8"
+          ]
+        ],
+        "bodyText": "{\"batchcomplete\":\"\",\"continue\":{\"sroffset\":2,\"continue\":\"-||\"},\"query\":{\"searchinfo\":{\"totalhits\":4782},\"search\":[{\"ns\":0,\"title\":\"Parser functions\",\"pageid\":17541,\"size\":1647,\"wordcount\":139,\"snippet\":\"of <span class=\\\"searchmatch\\\">parser</span> functions provided by MediaWiki core. Help:Extension:<span class=\\\"searchmatch\\\">Parser</span>Functions – for the set of additional <span class=\\\"searchmatch\\\">parser</span> functions provided by the <span class=\\\"searchmatch\\\">Parser</span>Functions\",\"timestamp\":\"2026-07-23T20:55:19Z\"},{\"ns\":0,\"title\":\"Parsing\",\"pageid\":568590,\"size\":9255,\"wordcount\":1143,\"snippet\":\"For the wikitext <span class=\\\"searchmatch\\\">parser</span> that converts wikitext into HTML, see: Manual:<span class=\\\"searchmatch\\\">Parser</span> and Parsoid. You may also be interested in: <span class=\\\"searchmatch\\\">Parsing</span>/<span class=\\\"searchmatch\\\">Parser</span> Unification Parsoid/JS\",\"timestamp\":\"2025-09-02T18:06:56Z\"}]}}",
+        "bodyB64": null
+      }
+    }
+  ]
+}

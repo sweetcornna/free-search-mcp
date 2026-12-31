@@ -145,59 +145,16 @@ pub fn parse_and_validate_user_manifest(
         }
     }
 
-    // Compile every jaq expression with the manifest prelude.
-    let jaq_errs = jaq_check::check_manifest_jaq(&manifest);
+    let jaq_errs = jaq_check::check_expressions(&manifest, |expr| {
+        lint_user_jaq(expr)?;
+        jaq_check::check_user_expr(expr)
+    });
     if !jaq_errs.is_empty() {
         return Err(FsmError::invalid(format!(
             "user manifest {:?} jaq errors: {}",
             manifest.id,
             jaq_errs.join("; ")
         )));
-    }
-
-    // Static DoS lint on every jaq expression.
-    for (op_name, op) in manifest.op.iter() {
-        let check_dos = |label: String, expr: &str| -> Result<(), FsmError> {
-            let resolved = manifest.resolve_ref(expr)?;
-            lint_user_jaq(resolved).map_err(|e| FsmError::invalid(format!("{label}: {e}")))
-        };
-        if let Some(qj) = &op.query_jaq {
-            check_dos(format!("op.{op_name}.query_jaq"), qj)?;
-        }
-        if let Some(b) = &op.body {
-            if let Some(j) = &b.jaq {
-                check_dos(format!("op.{op_name}.body.jaq"), j)?;
-            }
-            if let Some(vj) = &b.variables_jaq {
-                check_dos(format!("op.{op_name}.body.variables_jaq"), vj)?;
-            }
-        }
-        for (i, pre) in op.pre.iter().enumerate() {
-            check_dos(format!("op.{op_name}.pre[{i}].bind"), &pre.bind)?;
-            if let Some(b) = &pre.body {
-                if let Some(j) = &b.jaq {
-                    check_dos(format!("op.{op_name}.pre[{i}].body.jaq"), j)?;
-                }
-                if let Some(vj) = &b.variables_jaq {
-                    check_dos(format!("op.{op_name}.pre[{i}].body.variables_jaq"), vj)?;
-                }
-            }
-        }
-        if let Some(m) = &op.map {
-            check_dos(format!("op.{op_name}.map.items"), &m.items)?;
-            for (field, val) in [
-                ("next_cursor", m.next_cursor.as_deref()),
-                ("total", m.total.as_deref()),
-                ("error", m.error.as_deref()),
-                ("work", m.work.as_deref()),
-                ("record", m.record.as_deref()),
-                ("hit", m.hit.as_deref()),
-            ] {
-                if let Some(v) = val {
-                    check_dos(format!("op.{op_name}.map.{field}"), v)?;
-                }
-            }
-        }
     }
 
     Ok(manifest)

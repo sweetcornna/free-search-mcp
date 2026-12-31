@@ -1,0 +1,33 @@
+{
+  "version": 1,
+  "source": "victoria_open_data",
+  "op": "search",
+  "recordedAt": "2026-12-31T09:22:24Z",
+  "exchanges": [
+    {
+      "request": {
+        "method": "GET",
+        "url": "https://discover.data.vic.gov.au/api/3/action/package_search?q=transport&rows=2",
+        "headersSubset": {
+          "accept": "application/json"
+        },
+        "bodySha256": null
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "content-type",
+            "application/json;charset=utf-8"
+          ],
+          [
+            "cache-control",
+            "public, max-age=180, must-revalidate"
+          ]
+        ],
+        "bodyText": "{\"success\":true,\"result\":{\"count\":761,\"results\":[{\"id\":\"6dceccb3-5967-4042-9b0f-eae88ea4c076\",\"name\":\"transport-pictograms\",\"title\":\"Transport Pictograms\",\"notes\":\"Transport Pictograms assist passengers to distinguish transport modes. While the colour reinforces the transport mode, the pictograms don't rely on colour to communicate the mode. This makes them especially helpful for unfamiliar and passengers with colour blindness. These files are provided in both PNG and SVG file formats.\\n\\n\",\"metadata_created\":\"2024-12-11T04:48:24.691702\",\"metadata_modified\":\"2024-12-11T04:48:34.253249\",\"license_id\":\"cc-by\",\"license_title\":\"Creative Commons Attribution 4.0 International\",\"organization\":{\"name\":\"department-transport-planning\",\"title\":\"Department of Transport and Planning \"},\"resources\":[{\"id\":\"31329651-96f4-47f8-8a95-818a40fe1a06\",\"name\":\"Transport Pictograms\",\"format\":\"ZIP\",\"url\":\"https://opendata.transport.vic.gov.au/dataset/4c679455-a1b4-47ba-a4fe-d4d2c175f867/resource/31329651-96f4-47f8-8a95-818a40fe1a06/download/transport_pictograms.zip\"}]},{\"id\":\"2cd6da66-8eea-4499-ba45-5a7f3aa5bdf5\",\"name\":\"vicmap-transport\",\"title\":\"Vicmap Transport\",\"notes\":\"Vicmap Transport represents the transport network of the state of Victoria and is made up of point, line and polygon area features in a seamless and topologically structured data set. It is comprised of a basic framework of linear features supplemented by related point and node and polygon features providing the supplementary data supporting the transport network over the topographic and demographic landscape.\",\"metadata_created\":\"2025-02-28T07:24:34.578379\",\"metadata_modified\":\"2026-12-19T11:16:32.890088\",\"license_id\":\"cc-by\",\"license_title\":\"Creative Commons Attribution 4.0 International\",\"organization\":{\"name\":\"department-transport-planning\",\"title\":\"Department of Transport and Planning \"},\"resources\":[{\"id\":\"19fa0b7c-c1ed-4671-91a6-a38b8836e0c0\",\"name\":\"VICMAPTRANSPORT DWG\",\"format\":\"DWG\",\"url\":\"https://datashare.maps.vic.gov.au/search?md=8970aa3a-c4af-55bb-afeb-63d3e89bbd69\"}]}]}}",
+        "bodyB64": null
+      }
+    }
+  ]
+}

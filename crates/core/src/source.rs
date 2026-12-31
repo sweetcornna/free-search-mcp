@@ -4,6 +4,7 @@
 use crate::api::Freshness;
 use crate::config::{Config, SafeSearch};
 use crate::error::FsmError;
+use crate::net::NetCx;
 use crate::types::{Hit, ProtocolOutput, ScholarlyWork};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -61,7 +62,7 @@ pub enum PoolRole {
     DirectClaimant,
 }
 
-/// Key requirements of a source.
+/// Authentication requirements of a source.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 #[non_exhaustive]
@@ -78,6 +79,8 @@ pub enum AuthMode {
     RequiredKey {
         env: String,
     },
+    /// Interactive sign-in via the login command.
+    Login,
 }
 
 /// Parameter type of an op.
@@ -407,8 +410,41 @@ impl SourceDecl {
         self.ops.iter().find(|o| o.name == name)
     }
 
+    /// Undocumented operations accept the standard limit. A declared parameter
+    /// list is authoritative, including the absence of a limit argument.
+    pub fn result_limit(&self, operation: &str, requested: u32) -> Option<u32> {
+        let Some(op) = self.op(operation).filter(|op| !op.params.is_empty()) else {
+            return Some(requested);
+        };
+        let param = op.param("limit")?;
+        let min = param.min.map_or(1, |n| n.ceil() as u32);
+        let max = param.max.map_or(u32::MAX, |n| n as u32);
+        Some(requested.min(max).max(min))
+    }
+
+    /// Source defaults can be overridden for each public or restricted operation.
+    pub fn requires_auth(&self, op: &OpDecl) -> bool {
+        match op.auth {
+            OpAuthOverride::None => false,
+            OpAuthOverride::Required => true,
+            OpAuthOverride::Inherit => {
+                matches!(self.auth, AuthMode::RequiredKey { .. } | AuthMode::Login)
+            }
+        }
+    }
+
     pub fn has_cap(&self, cap: Capability) -> bool {
         self.caps.contains(&cap)
+    }
+
+    /// The same key must be used for both registration and network dispatch.
+    pub fn rate_bucket(&self) -> &str {
+        self.limits
+            .host_bucket
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or(&self.id)
     }
 
     /// Every env var the key needs (`key_env` split on commas; OAuth2
@@ -428,7 +464,7 @@ impl SourceDecl {
     pub fn key_env(&self) -> Option<&str> {
         match &self.auth {
             AuthMode::OptionalKey { env, .. } | AuthMode::RequiredKey { env } => Some(env),
-            AuthMode::None => None,
+            AuthMode::None | AuthMode::Login => None,
         }
     }
 }
@@ -470,6 +506,14 @@ pub struct SrcCx {
     pub freshness: Option<Freshness>,
     /// The calling protocol instance's `dialect` table (A1 §D.2); empty otherwise.
     pub dialect: BTreeMap<String, Value>,
+    /// Shared network quota of a registered instance. Ad-hoc protocol calls
+    /// leave this unset so their destination host determines the bucket.
+    pub instance_bucket: Option<(String, f64)>,
+    /// A transport-aware source records whether its RateLimited error came
+    /// from an HTTP 429. A local wait must not trigger a provider-wide ban.
+    pub upstream_rate_limit: std::sync::OnceLock<bool>,
+    /// Continuation for source.call when the typed output is a bare Hits or Works vector.
+    pub next_cursor: std::sync::OnceLock<String>,
     /// Offline replay (`manifest_replay`): skip OAuth2 token fetches and
     /// in-memory discovery caches (A1 §B.9).
     pub replay_mode: bool,
@@ -480,6 +524,21 @@ pub struct SrcCx {
 }
 
 impl SrcCx {
+    pub fn set_next_cursor(&self, cursor: Option<String>) {
+        if let Some(cursor) = cursor {
+            let _ = self.next_cursor.set(cursor);
+        }
+    }
+
+    pub fn protocol_net_cx(&self, timeout: Duration) -> NetCx {
+        let mut net = NetCx::new(self.cancel.clone(), timeout);
+        if let Some((key, rate)) = &self.instance_bucket {
+            net.host_bucket = Some(key.clone());
+            net.rps = Some(*rate);
+        }
+        net
+    }
+
     pub fn new(cancel: CancellationToken, timeout: Duration) -> Self {
         Self {
             cancel,
@@ -491,18 +550,11 @@ impl SrcCx {
     /// A context carrying the locale/contact settings of `cfg`.
     pub fn from_config(cfg: &Config, cancel: CancellationToken, timeout: Duration) -> Self {
         Self {
-            cancel,
-            timeout,
-            api_key: None,
             contact_email: cfg.contact_email.clone(),
-            lang: None,
             region: cfg.region.clone(),
             safesearch: cfg.safesearch,
             accept_language: cfg.accept_language.clone(),
-            freshness: None,
-            dialect: BTreeMap::new(),
-            replay_mode: false,
-            domains: Vec::new(),
+            ..Self::new(cancel, timeout)
         }
     }
 }

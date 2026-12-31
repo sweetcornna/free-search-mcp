@@ -1,0 +1,65 @@
+id = "hk_address"
+name = "Hong Kong Address Lookup Service (地址搜尋服務)"
+summary = "Hong Kong government bilingual address search with official GeoAddress identifiers, districts and WGS84 coordinates."
+aliases = ["hk als", "hong kong address", "香港地址查询", "香港地址搜尋", "空間地址"]
+home_url = "https://data.gov.hk/en-data/dataset/hk-dpo-als_01-als"
+tier = 2
+scopes = ["reference.geo", "gov"]
+caps = ["search"]
+transport = "plain"
+pool_role = "scope_only"
+limits = { rps = 1.0, burst = 2, concurrency = 2, timeout_ms = 8000, cache_ttl_s = 86400 }
+
+[op.search]
+summary = "Resolve a Hong Kong estate, building or street address in Chinese or English."
+method = "GET"
+url = "https://www.als.gov.hk/lookup"
+headers = { Accept = "application/json" }
+response = "json"
+returns = "records"
+examples = ['source.call("hk_address.search", { query: "香港科學園", limit: 3 })']
+probe = { params = { query = "海怡半島", limit = 3 }, min_results = 2, fixture = "fixtures/w6b/hk_address/search/default.json" }
+
+[op.search.params]
+query = { type = "string", required = true, to = "q", doc = "Hong Kong address, street, building or estate name" }
+limit = { type = "int", default = 10, min = 1, max = 50, to = "n", doc = "Maximum address suggestions" }
+
+[op.search.map]
+# A single official GeoAddress can cover several street numbers. Keep each
+# address in source.call and show all its numbers when search merges URLs.
+items = '''
+[(.SuggestedAddress // [])[] | .Address.PremisesAddress
+| select(.GeoAddress | first_str)
+| .ChiPremisesAddress as $zh | .EngPremisesAddress as $en
+| ([$zh.ChiStreet, $en.EngStreet] | map([.BuildingNoFrom, .BuildingNoTo] | map(first_str // empty) | join("–"))) as $numbers
+| ([$zh.ChiEstate.EstateName, $zh.ChiEstate.ChiPhase.PhaseName] | map(first_str // empty) | join("")) as $estate
+| (($zh.ChiStreet.StreetName // "") + (if $numbers[0] != "" then $numbers[0] + "號" else "" end)) as $street
+| ([$numbers[1], $en.EngStreet.StreetName] | map(first_str // empty) | join(" ")) as $englishStreet
+| {
+  id: .GeoAddress,
+  place: ([$estate, $zh.BuildingName] | map(select(. != $street) | first_str // empty) | join(" · ")),
+  building: $zh.BuildingName,
+  district: $zh.ChiDistrict.DcDistrict,
+  street: $street,
+  englishPlace: ([(if $street != "" and $zh.BuildingName == $street then empty else $en.BuildingName end),
+    $en.EngEstate.EngPhase.PhaseName, $en.EngEstate.EstateName] | map(select(. != $englishStreet) | first_str // empty) | join(", ")),
+  englishStreet: $englishStreet,
+  latitude: (.GeospatialInformation.Latitude | to_num),
+  longitude: (.GeospatialInformation.Longitude | to_num),
+  url: ("https://www.als.gov.hk/galookup?ga=" + .GeoAddress)
+} | select([.place, .street, .englishPlace, .englishStreet] | first_str)] as $addresses
+| ($addresses | group_by(.id) | map({key: .[0].id, value: {
+    street: (map(.street | first_str // empty) | unique | join("、")),
+    englishStreet: (map(.englishStreet | first_str // empty) | unique | join(", "))
+  }}) | from_entries) as $streets
+| $addresses[] | . + {streets: $streets[.id]}'''
+record = '''{
+  id, building, district, street, latitude, longitude, url,
+  title: ([([.place, .street] | map(first_str // empty) | join(" · ")), .englishPlace, .englishStreet] | first_str),
+  english: ([.englishPlace, .englishStreet] | map(first_str // empty) | join(", "))
+}'''
+hit = '''{
+  title: ([([.place, .streets.street] | map(first_str // empty) | join(" · ")), .englishPlace, .streets.englishStreet] | first_str),
+  url,
+  snippet: ([.district, .englishPlace, .streets.englishStreet, (if .latitude and .longitude then ((.latitude | tostring) + ", " + (.longitude | tostring)) else null end)] | map(first_str // empty) | join(" · "))
+}'''

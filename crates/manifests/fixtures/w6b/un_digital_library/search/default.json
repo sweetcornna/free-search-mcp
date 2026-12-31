@@ -1,0 +1,29 @@
+{
+  "version": 1,
+  "source": "un_digital_library",
+  "op": "search",
+  "recordedAt": "2026-12-31T09:26:22Z",
+  "exchanges": [
+    {
+      "request": {
+        "method": "GET",
+        "url": "https://digitallibrary.un.org/search?of=recjson&ot=title%2Cimprint%2Crecid%2Cabstract%2Ccorporate_name%2Clanguage%2Cfiles&rg=2&p=%E8%81%94%E5%90%88%E5%9B%BD",
+        "headersSubset": {
+          "accept": "application/json"
+        },
+        "bodySha256": null
+      },
+      "response": {
+        "status": 200,
+        "headers": [
+          [
+            "content-type",
+            "application/json"
+          ]
+        ],
+        "bodyText": "[{\"title\":{\"title\":\"The United Nations disarmament yearbook.\",\"volume\":\"vol. 43 (Part 2), 2018\"},\"imprint\":{\"place\":\"New York :\",\"publisher_name\":\"UN,\",\"date\":\"2019\"},\"recid\":3835811,\"abstract\":{\"summary\":\"Summarizes developments and trends in 2018 on key issues of multilateral consideration at the international and regional levels. Reviews the activity of the General Assembly, the Conference on Disarmament and the Disarmament Commission. Contains a timeline that highlights events in multilateral disarmament in 2018. Has a foreword written by the High Representative for Disarmament Affairs.\"},\"corporate_name\":[{\"name\":\"UN. Office for Disarmament Affairs (Mar. 2007- )\"}],\"language\":\"chiengfrerus\",\"files\":[{\"comment\":null,\"description\":\"English\",\"eformat\":\".pdf\",\"full_name\":\"en-yb-vol-43-2018-part2.pdf\",\"name\":\"en-yb-vol-43-2018-part2\",\"size\":4665178,\"status\":\"\",\"subformat\":\"\",\"superformat\":\".pdf\",\"type\":\"Main\",\"url\":\"https://digitallibrary.un.org/record/3835811/files/en-yb-vol-43-2018-part2.pdf\",\"version\":1},{\"comment\":null,\"description\":\"Français\",\"eformat\":\".pdf\",\"full_name\":\"fr-yb-vol-43-part2.pdf\",\"name\":\"fr-yb-vol-43-part2\",\"size\":2449262,\"status\":\"\",\"subformat\":\"\",\"superformat\":\".pdf\",\"type\":\"Main\",\"url\":\"https://digitallibrary.un.org/record/3835811/files/fr-yb-vol-43-part2.pdf\",\"version\":1},{\"comment\":null,\"description\":\"中文\",\"eformat\":\".pdf\",\"full_name\":\"ch-yb-vol-43-part2.pdf\",\"name\":\"ch-yb-vol-43-part2\",\"size\":3696172,\"status\":\"\",\"subformat\":\"\",\"superformat\":\".pdf\",\"type\":\"Main\",\"url\":\"https://digitallibrary.un.org/record/3835811/files/ch-yb-vol-43-part2.pdf\",\"version\":1},{\"comment\":null,\"description\":\"Русский\",\"eformat\":\".pdf\",\"full_name\":\"ru-yb-vol-43-part2.pdf\",\"name\":\"ru-yb-vol-43-part2\",\"size\":12814390,\"status\":\"\",\"subformat\":\"\",\"superformat\":\".pdf\",\"type\":\"Main\",\"url\":\"https://digitallibrary.un.org/record/3835811/files/ru-yb-vol-43-part2.pdf\",\"version\":1}]},{\"title\":{\"title\":\"United Nations e-government survey 2018 :\",\"subtitle\":\"gearing e-Government to support transformation towards sustainable and resilient societies \"},\"imprint\":{\"place\":\"[New York] :\",\"publisher_name\":\"UN,\",\"date\":\"2018\"},\"recid\":3868848,\"abstract\":{\"summary\":\"Digital technologies are increasingly being used by governments to improve the response to disasters to improve the resilience of communities. In the information society, it is important to move to an approach where the concerns of building resilience, sustainable development and leaving no one behind are embedded in e-government development.\"},\"corporate_name\":[{\"name\":\"UN. Department of Economic and Social Affairs. Division for Public Administration and Development Management\"}],\"language\":\"eng\",\"files\":[{\"comment\":null,\"description\":\"العربية\",\"eformat\":\".pdf\",\"full_name\":\"E-Government_Survey_2018_Arabic.pdf\",\"name\":\"E-Government_Survey_2018_Arabic\",\"size\":76652434,\"status\":\"\",\"subformat\":\"\",\"superformat\":\".pdf\",\"type\":\"Main\",\"url\":\"https://digitallibrary.un.org/record/3868848/files/E-Government_Survey_2018_Arabic.pdf\",\"version\":1},{\"comment\":null,\"description\":\"中文\",\"eformat\":\".pdf\",\"full_name\":\"E-Government_Survey_2018_FINAL_PRINT_Chinese.pdf\",\"name\":\"E-Government_Survey_2018_FINAL_PRINT_Chinese\",\"size\":74165626,\"status\":\"\",\"subformat\":\"\",\"superformat\":\".pdf\",\"type\":\"Main\",\"url\":\"https://digitallibrary.un.org/record/3868848/files/E-Government_Survey_2018_FINAL_PRINT_Chinese.pdf\",\"version\":1},{\"comment\":null,\"description\":\"Русский\",\"eformat\":\".pdf\",\"full_name\":\"E-Government_Survey_2018_Russian.pdf\",\"name\":\"E-Government_Survey_2018_Russian\",\"size\":6398043,\"status\":\"\",\"subformat\":\"\",\"superformat\":\".pdf\",\"type\":\"Main\",\"url\":\"https://digitallibrary.un.org/record/3868848/files/E-Government_Survey_2018_Russian.pdf\",\"version\":1},{\"comment\":null,\"description\":\"Español\",\"eformat\":\".pdf\",\"full_name\":\"E-Government_Survey_2018_Spanish.pdf\",\"name\":\"E-Government_Survey_2018_Spanish\",\"size\":69240556,\"status\":\"\",\"subformat\":\"\",\"superformat\":\".pdf\",\"type\":\"Main\",\"url\":\"https://digitallibrary.un.org/record/3868848/files/E-Government_Survey_2018_Spanish.pdf\",\"version\":1},{\"comment\":null,\"description\":\"English\",\"eformat\":\".pdf\",\"full_name\":\"UN_E-Government_Survey_2018_English.pdf\",\"name\":\"UN_E-Government_Survey_2018_English\",\"size\":1822533,\"status\":\"\",\"subformat\":\"\",\"superformat\":\".pdf\",\"type\":\"Main\",\"url\":\"https://digitallibrary.un.org/record/3868848/files/UN_E-Government_Survey_2018_English.pdf\",\"version\":1}]}]",
+        "bodyB64": null
+      }
+    }
+  ]
+}

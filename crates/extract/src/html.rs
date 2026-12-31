@@ -301,7 +301,8 @@ fn find_ascii_ci(haystack: &[u8], needle_lower: &[u8]) -> Option<usize> {
         .position(|w| w.eq_ignore_ascii_case(needle_lower))
 }
 
-fn decode_basic_entities(s: &str) -> String {
+/// Decode basic named and numeric HTML entities in extracted prose.
+pub fn decode_basic_entities(s: &str) -> String {
     if !s.contains('&') {
         return s.to_owned();
     }
@@ -309,8 +310,10 @@ fn decode_basic_entities(s: &str) -> String {
     let mut chars = s.char_indices().peekable();
     while let Some((idx, ch)) = chars.next() {
         if ch == '&'
-            && let Some(semi_rel) = s[idx + 1..].find(';')
-            && semi_rel <= 12
+            && let Some(semi_rel) = s.as_bytes()[idx + 1..]
+                .iter()
+                .take(13)
+                .position(|&c| c == b';')
         {
             let ent = &s[idx + 1..idx + 1 + semi_rel];
             let decoded = match ent {

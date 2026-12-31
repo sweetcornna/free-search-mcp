@@ -36,12 +36,13 @@ use crate::parsed::{Limits, ParsedDoc};
 use crate::pdf::{PdfFailure, PdfPool};
 use crate::sandbox::{FileStamp, SourceKind, classify};
 use async_trait::async_trait;
+use fsm_core::url_canon::canonical_cache_key;
 use fsm_core::{
-    CallCx, DocApi, DocOutline, DocSlice, FsmError, HttpRequest, NetCx, SourceDeps,
+    CallCx, DocApi, DocOutline, DocSlice, FsmError, HttpBytes, HttpRequest, NetCx, SourceDeps,
     TransportProfile,
 };
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use tokio::sync::Semaphore;
 
 pub use pdf::protocol::PDF_WORKER_SUBCOMMAND;
@@ -102,7 +103,7 @@ impl DocService {
     /// Parse (or fetch from cache) the document behind `source`.
     async fn load(&self, source: &str, cx: &CallCx) -> Result<Arc<ParsedDoc>, FsmError> {
         match classify(source)? {
-            SourceKind::Remote => self.load_remote(source, cx).await,
+            SourceKind::Remote => self.load_remote(source, None, cx).await,
             SourceKind::Local => {
                 if self.deps.cfg.document_root.is_some() {
                     // M6: taint before anything is resolved or opened, so a
@@ -114,14 +115,26 @@ impl DocService {
         }
     }
 
-    async fn load_remote(&self, url: &str, cx: &CallCx) -> Result<Arc<ParsedDoc>, FsmError> {
+    async fn load_remote(
+        &self,
+        url: &str,
+        max_age_s: Option<u64>,
+        cx: &CallCx,
+    ) -> Result<Arc<ParsedDoc>, FsmError> {
         const MAX_DOC_REDIRECTS: usize = 5;
 
         // SSRF layers 1–3 and M6 taint host check run before any cache hit is served.
         self.deps.net.check_url_offline(url)?;
         check_tainted_doc_host(url, cx).await?;
-        let key = CacheKey::Remote(url.to_owned());
-        if let Some(doc) = self.cache.get(&key) {
+        let key = CacheKey::Remote(canonical_cache_key(url));
+        if let Some(doc) = self.cache.get_with_age(&key, max_age_s) {
+            // The same cached parse can be read under a different host policy.
+            if let Some(destination) = &doc.final_url
+                && destination != url
+            {
+                self.deps.net.check_url_offline(destination)?;
+                check_tainted_doc_host(destination, cx).await?;
+            }
             return Ok(doc);
         }
         let remaining = cx.remaining();
@@ -135,6 +148,7 @@ impl DocService {
         // Follow redirects manually so every hop re-checks offline SSRF AND M6
         // local-doc taint (`cx.fetched_hosts`), preventing an allowed host from
         // redirecting a tainted `web.fetch(".../x.pdf")` to an arbitrary host.
+        let started = Instant::now();
         let mut current_url = url.to_owned();
         let resp = {
             let mut hops = 0usize;
@@ -181,6 +195,17 @@ impl DocService {
                 break resp;
             }
         };
+        self.parse_remote(key, current_url, resp, started, cx).await
+    }
+
+    async fn parse_remote(
+        &self,
+        key: CacheKey,
+        mut current_url: String,
+        resp: HttpBytes,
+        started: Instant,
+        cx: &CallCx,
+    ) -> Result<Arc<ParsedDoc>, FsmError> {
         if !resp.is_success() {
             return Err(FsmError::upstream(
                 "doc",
@@ -188,16 +213,24 @@ impl DocService {
                 format!("HTTP {} fetching {current_url}", resp.status),
             ));
         }
-        if resp.truncated {
-            return Err(FsmError::MaxBytesExceeded(limits.max_response_bytes));
+        let cap = self.limits().max_response_bytes;
+        if resp.truncated || resp.body.len() as u64 > cap {
+            return Err(FsmError::MaxBytesExceeded(cap));
+        }
+        if !resp.final_url.is_empty() && resp.final_url != current_url {
+            self.deps.net.check_url_offline(&resp.final_url)?;
+            check_tainted_doc_host(&resp.final_url, cx).await?;
+            current_url.clone_from(&resp.final_url);
         }
         let ctype = resp.header("content-type").unwrap_or("").to_owned();
         let format = detect_format(&current_url, Some(&ctype));
-        let doc = Arc::new(
-            self.parse(resp.body.to_vec(), ctype, current_url, format, cx)
-                .await?,
-        );
-        self.cache.put(key, Arc::clone(&doc));
+        let final_url = canonical_cache_key(&current_url);
+        let mut doc = self
+            .parse(resp.body.to_vec(), ctype, current_url, format, cx)
+            .await?;
+        doc.final_url = Some(final_url);
+        let doc = Arc::new(doc);
+        self.cache.put_at(key, Arc::clone(&doc), started);
         Ok(doc)
     }
 
@@ -318,6 +351,38 @@ async fn blocking<T: Send + 'static>(
         .map_err(|e| FsmError::internal("docs", format!("document task failed: {e}")))?
 }
 
+impl DocService {
+    fn read_slice(
+        &self,
+        doc: &ParsedDoc,
+        source: &str,
+        start: usize,
+        length: Option<usize>,
+    ) -> DocSlice {
+        let limits = self.limits();
+        let s = slice::slice(
+            &doc.text,
+            doc.total_chars,
+            start,
+            length,
+            limits.max_content_chars,
+        );
+        let mut out = DocSlice::new(source, doc.format.as_str(), s.content);
+        if let Some(destination) = &doc.final_url
+            && *destination != canonical_cache_key(source)
+        {
+            out.final_url = Some(destination.clone());
+        }
+        out.title = doc.title.clone();
+        out.pages = doc.pages;
+        out.start = s.start;
+        out.returned_chars = s.returned_chars;
+        out.total_chars = doc.total_chars;
+        out.truncated = s.truncated || doc.truncated;
+        out
+    }
+}
+
 #[async_trait]
 impl DocApi for DocService {
     async fn read(
@@ -328,22 +393,26 @@ impl DocApi for DocService {
         cx: &CallCx,
     ) -> Result<DocSlice, FsmError> {
         let doc = self.load(source, cx).await?;
-        let limits = self.limits();
-        let s = slice::slice(
-            &doc.text,
-            doc.total_chars,
-            start,
-            length,
-            limits.max_content_chars,
-        );
-        let mut out = DocSlice::new(source, doc.format.as_str(), s.content);
-        out.title = doc.title.clone();
-        out.pages = doc.pages;
-        out.start = s.start;
-        out.returned_chars = s.returned_chars;
-        out.total_chars = doc.total_chars;
-        out.truncated = s.truncated || doc.truncated;
-        Ok(out)
+        Ok(self.read_slice(&doc, source, start, length))
+    }
+
+    async fn read_for_fetch(
+        &self,
+        url: &str,
+        length: usize,
+        response: Option<(HttpBytes, Instant)>,
+        max_age_s: Option<u64>,
+        cx: &CallCx,
+    ) -> Result<DocSlice, FsmError> {
+        let doc = match response {
+            Some((resp, started)) => {
+                let key = CacheKey::Remote(canonical_cache_key(url));
+                self.parse_remote(key, url.to_owned(), resp, started, cx)
+                    .await?
+            }
+            None => self.load_remote(url, max_age_s, cx).await?,
+        };
+        Ok(self.read_slice(&doc, url, 0, Some(length)))
     }
 
     async fn outline(&self, source: &str, cx: &CallCx) -> Result<DocOutline, FsmError> {

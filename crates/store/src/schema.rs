@@ -4,7 +4,7 @@ use fsm_core::FsmError;
 use fsm_core::ext::w0c::SCHEMA_USER_VERSION;
 use rusqlite::Connection;
 
-/// All 10 tables, indexes, and rowid-preserving FTS5 triggers for `search-mcp.sqlite`.
+/// Cache tables, indexes, and rowid-preserving FTS5 triggers for `search-mcp.sqlite`.
 ///
 /// Notes:
 /// - `pages.meta_json` (nullable) is an additive column preserving optional `PageResult`
@@ -43,6 +43,14 @@ CREATE TABLE IF NOT EXISTS pages (
 );
 CREATE INDEX IF NOT EXISTS idx_pages_exp ON pages(expires_at);
 CREATE INDEX IF NOT EXISTS idx_pages_created ON pages(created_at);
+
+CREATE TABLE IF NOT EXISTS page_aliases (
+    url TEXT PRIMARY KEY,
+    page_id INTEGER NOT NULL REFERENCES pages(id) ON DELETE CASCADE,
+    created_at INTEGER NOT NULL,
+    expires_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_page_aliases_page ON page_aliases(page_id);
 
 CREATE VIRTUAL TABLE IF NOT EXISTS pages_fts USING fts5(
     title,
@@ -92,7 +100,9 @@ CREATE TABLE IF NOT EXISTS scholar_works (
     openalex TEXT,
     payload_zstd BLOB NOT NULL,
     updated_at INTEGER NOT NULL,
-    expires_at INTEGER NOT NULL
+    expires_at INTEGER NOT NULL,
+    pmcid TEXT,
+    s2 TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_scholar_doi ON scholar_works(doi);
 CREATE INDEX IF NOT EXISTS idx_scholar_arxiv ON scholar_works(arxiv);
@@ -152,7 +162,7 @@ CREATE TABLE IF NOT EXISTS downloads (
 CREATE INDEX IF NOT EXISTS idx_downloads_exp ON downloads(expires_at);
 "#;
 
-/// Configure pragmas, create all 10 tables, and stamp `PRAGMA user_version = 1`.
+/// Configure pragmas, create cache tables, and stamp `PRAGMA user_version = 1`.
 ///
 /// Mirrors Python `cache._migrate`: locks with `BEGIN IMMEDIATE` before reading
 /// `user_version` so concurrent processes opening the same DB do not race schema
@@ -198,6 +208,16 @@ pub fn init_connection(conn: &Connection) -> Result<(), FsmError> {
             "source",
             "TEXT NOT NULL DEFAULT 'retraction_watch'",
         )?;
+
+        // Existing databases still have the original four identifier columns.
+        // Create the partial indexes only after upgrading those tables.
+        ensure_column(conn, "scholar_works", "pmcid", "TEXT")?;
+        ensure_column(conn, "scholar_works", "s2", "TEXT")?;
+        conn.execute_batch(
+            "CREATE INDEX IF NOT EXISTS idx_scholar_pmcid ON scholar_works(pmcid) WHERE pmcid IS NOT NULL;
+             CREATE INDEX IF NOT EXISTS idx_scholar_s2 ON scholar_works(s2) WHERE s2 IS NOT NULL;",
+        )
+        .map_err(|e| FsmError::internal("store_migrate", e.to_string()))?;
 
         let version: u32 = conn
             .pragma_query_value(None, "user_version", |row| row.get(0))

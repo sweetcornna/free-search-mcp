@@ -3,11 +3,11 @@
 //! Port of `src/search_mcp/engines/crates.py`. Declares `"code"` in `scopes` (M16).
 
 use crate::facts::{
-    SNIPPET_CAP, candidate_names, clip, clip_query, ecosystem_hints, iso_day, version_question,
+    SNIPPET_CAP, candidate_names, clip, clip_query, ecosystem_hints, iso_day, version_package_names,
 };
 use crate::http::{
     CallBudget, build_source_decl, encode_query_plus, get_json, hits_output, make_hit,
-    parse_search_params, user_agent,
+    package_search, parse_search_params, user_agent,
 };
 use fsm_core::{
     Availability, Config, FsmError, Hit, PoolRole, ProbeSpec, Source, SourceDecl, SourceDeps,
@@ -121,10 +121,7 @@ impl Source for CratesEngine {
 
     fn claims(&self, query: &str, _lang: Option<&str>) -> f32 {
         let q = clip_query(query);
-        if version_question(q)
-            && ecosystem_hints(q).contains("cargo")
-            && !candidate_names(q, 3).is_empty()
-        {
+        if !version_package_names(q).is_empty() && ecosystem_hints(q).contains("cargo") {
             1.0
         } else {
             0.0
@@ -140,17 +137,23 @@ impl Source for CratesEngine {
         if query.trim().is_empty() {
             return Ok(hits_output(Vec::new()));
         }
+        let mut names = version_package_names(&query);
+        if names.is_empty() {
+            names.push(query);
+        }
         let budget = CallBudget::from_cx(cx, &self.decl);
-        let url = Self::build_url(&query, limit);
         let ua = user_agent(cx);
         let headers = [("User-Agent", ua.as_str())];
-        let Some(payload) =
-            get_json(&self.deps, &self.decl, cx, &budget, &url, &headers, None).await?
-        else {
-            return Ok(hits_output(Vec::new()));
-        };
-        let mut hits = self.map_results(&payload);
-        hits.truncate(limit);
-        Ok(hits_output(hits))
+        package_search(
+            &self.decl.id,
+            names,
+            limit,
+            |name| {
+                let url = Self::build_url(name, limit);
+                get_json(&self.deps, &self.decl, cx, &budget, url, &headers, None)
+            },
+            |payload| self.map_results(payload),
+        )
+        .await
     }
 }

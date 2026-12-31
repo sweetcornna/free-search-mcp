@@ -15,7 +15,8 @@
 //! joined: those registries do not mint two ids for one work.
 
 use crate::fuzzy::{
-    digit_tokens, fold_title, numbers_agree, surname_candidates, token_set_ratio, token_sort_ratio,
+    digit_tokens, fold_title, numbers_agree, ratio, sorted_tokens, surname_candidates,
+    token_set_ratio,
 };
 use crate::ids::identity_keys;
 use fsm_core::ScholarlyWork;
@@ -63,7 +64,8 @@ struct Sig {
 impl Sig {
     fn of(w: &ScholarlyWork) -> Self {
         Self {
-            title: fold_title(&w.title),
+            // Both similarity measures are independent of input token order.
+            title: sorted_tokens(&fold_title(&w.title)),
             digits: digit_tokens(&w.title),
             year: w.year,
             surnames: w
@@ -85,14 +87,16 @@ fn same_work(a: &Sig, b: &Sig) -> bool {
     {
         return false;
     }
-    if token_set_ratio(&a.title, &b.title) < TITLE_DEDUP_MIN {
+    // Reject incompatible authors before tokenising both titles for every pair.
+    let authors_known = !a.surnames.is_empty() && !b.surnames.is_empty();
+    if authors_known && !a.surnames.iter().any(|x| b.surnames.contains(x)) {
         return false;
     }
-    if !a.surnames.is_empty() && !b.surnames.is_empty() {
-        a.surnames.iter().any(|x| b.surnames.iter().any(|y| x == y))
-    } else {
-        token_sort_ratio(&a.title, &b.title) >= TITLE_DEDUP_MIN
-    }
+    // With a missing author, check the already-sorted titles first. Only
+    // near matches need the more expensive set intersection and differences.
+    a.title == b.title
+        || ((authors_known || ratio(&a.title, &b.title) >= TITLE_DEDUP_MIN)
+            && token_set_ratio(&a.title, &b.title) >= TITLE_DEDUP_MIN)
 }
 
 #[derive(Default, Clone)]
@@ -123,8 +127,19 @@ pub(crate) fn clusters(works: &[ScholarlyWork]) -> Vec<Vec<usize>> {
     let mut uf = UnionFind::new(n);
     // Stage 1: exact identifiers.
     let mut seen: HashMap<String, usize> = HashMap::new();
+    let mut sigs = Vec::with_capacity(n);
     for (i, w) in works.iter().enumerate() {
-        for key in identity_keys(&w.ids) {
+        let mut keys = identity_keys(&w.ids);
+        // Catalog entries can share a name across publishers, owners or funders.
+        // Match them only by stable identifiers or their canonical record URL.
+        if matches!(w.work_type.as_str(), "journal" | "application" | "project") {
+            if !w.url.is_empty() {
+                keys.push(format!("{}:{}", w.work_type, w.url));
+            }
+        } else {
+            sigs.push((i, Sig::of(w)));
+        }
+        for key in keys {
             match seen.get(&key) {
                 Some(&j) => {
                     uf.union(i, j);
@@ -143,11 +158,10 @@ pub(crate) fn clusters(works: &[ScholarlyWork]) -> Vec<Vec<usize>> {
         e.pmid.extend(w.ids.pmid.clone());
     }
     // Stage 2: bibliographic signature, never across an id conflict.
-    let sigs: Vec<Sig> = works.iter().map(Sig::of).collect();
-    for i in 0..n {
-        for j in (i + 1)..n {
-            let (ri, rj) = (uf.find(i), uf.find(j));
-            if ri == rj || !same_work(&sigs[i], &sigs[j]) {
+    for (pos, (i, a)) in sigs.iter().enumerate() {
+        for (j, b) in &sigs[pos + 1..] {
+            let (ri, rj) = (uf.find(*i), uf.find(*j));
+            if ri == rj || !same_work(a, b) {
                 continue;
             }
             let (ei, ej) = (
