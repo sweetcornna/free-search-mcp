@@ -12,7 +12,7 @@
 services:
   search-mcp:
     build: .
-    image: free-search-mcp:1.1.0
+    image: free-search-mcp:1.2.0
     # MCP uses stdio — STDIN must stay open.
     stdin_open: true
     tty: false

@@ -1,7 +1,7 @@
 # free-search: Tri-Client Plugin (Claude Code, Codex & Antigravity)
 
 This plugin is the recommended way to install
-[free-search-mcp](https://github.com/sweetcornna/free-search-mcp) 1.1. It gives
+[free-search-mcp](https://github.com/sweetcornna/free-search-mcp) 1.2. It gives
 **Claude Code**, **Codex**, and **Antigravity (`agy`)** — plus any Agent Plugins
 v1 client such as Hermes — a single-binary Rust MCP server with **3 tools**
 (`search`, `exec`, and `ask`), **600+ cataloged sources**, two research skills
@@ -67,7 +67,7 @@ hermes plugins install sweetcornna/free-search-mcp/plugins/free-search --enable
 ### The MCP server `search` (3 tools)
 
 All three client configs (`.mcp.json`, `mcp.json`, `mcp_config.json`) register
-the server under key **`"search"`** running `uvx free-search-mcp==1.1.0` (a
+the server under key **`"search"`** running `uvx free-search-mcp==1.2.0` (a
 compiled Rust binary packaged via `maturin`, so `uv` is the only prerequisite).
 
 The server always exposes exactly **three tools** (`tools/list` ≤ 6,800 bytes):
@@ -89,7 +89,7 @@ The server always exposes exactly **three tools** (`tools/list` ≤ 6,800 bytes)
    fetching, document reading, scholarly graphs/full text/integrity/citations,
    and calling any of the 600+ cataloged sources or 18 generic protocols.
 
-The version is pinned to this plugin's own version (`1.1.0`). Installing plugin
+The version is pinned to this plugin's own version (`1.2.0`). Installing plugin
 `X.Y.Z` always runs package `X.Y.Z`, and `crates/server/tests/plugin_manifests.rs`
 keeps every manifest, pin, and package version in lockstep.
 
