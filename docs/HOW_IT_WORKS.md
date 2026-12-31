@@ -1,6 +1,6 @@
-# How `free-search-mcp` 1.1 Works
+# How `free-search-mcp` 1.2 Works
 
-`free-search-mcp` 1.1 is a Rust workspace compiled into a single binary
+`free-search-mcp` 1.2 is a Rust workspace compiled into a single binary
 (`free-search-mcp`, alias `search-mcp`). This document explains the three-tool
 MCP surface (`search`, `exec`, `ask`), the QuickJS-NG sandbox, the three-layer
 source model + agent lane, search ranking & hedging, the academic subsystem,

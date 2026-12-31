@@ -13,22 +13,22 @@ same three tools (`search`, `exec`, and `ask`) under server key **`"search"`**.
 
 ### Windows x86_64
 
-With uv installed, run `uvx free-search-mcp==1.1.0 --version` to check the
+With uv installed, run `uvx free-search-mcp==1.2.0 --version` to check the
 Windows wheel. The plugins below use this same wheel. Claude Desktop users
-can install `free-search-mcp-1.1.0-windows-x86_64.mcpb` directly.
+can install `free-search-mcp-1.2.0-windows-x86_64.mcpb` directly.
 
 For a standalone installation, download
-[`free-search-mcp-1.1.0-windows-x86_64.zip`](https://github.com/sweetcornna/free-search-mcp/releases/download/v1.1.0/free-search-mcp-1.1.0-windows-x86_64.zip)
-and [`SHA256SUMS`](https://github.com/sweetcornna/free-search-mcp/releases/download/v1.1.0/SHA256SUMS)
+[`free-search-mcp-1.2.0-windows-x86_64.zip`](https://github.com/sweetcornna/free-search-mcp/releases/download/v1.2.0/free-search-mcp-1.2.0-windows-x86_64.zip)
+and [`SHA256SUMS`](https://github.com/sweetcornna/free-search-mcp/releases/download/v1.2.0/SHA256SUMS)
 to your Downloads folder. In PowerShell, check the ZIP against the matching
 entry, then extract it and run the executable.
 
 ```powershell
 Set-Location "$env:USERPROFILE\Downloads"
-$zip = 'free-search-mcp-1.1.0-windows-x86_64.zip'
+$zip = 'free-search-mcp-1.2.0-windows-x86_64.zip'
 $hash = (Get-FileHash -Algorithm SHA256 $zip).Hash
 if ((Get-Content .\SHA256SUMS) -notcontains "$hash  $zip") { throw 'Checksum mismatch' }
-$app = Join-Path $env:LOCALAPPDATA 'FreeSearch\1.1.0'
+$app = Join-Path $env:LOCALAPPDATA 'FreeSearch\1.2.0'
 Expand-Archive $zip $app
 $exe = Join-Path $app 'free-search-mcp.exe'
 & $exe --version
@@ -52,7 +52,7 @@ monitor. Windows ARM64 builds are not included.
 
 ## 1. Tri-Client Plugins (Recommended)
 
-The plugin pins the server version to `1.1.0` and bundles the `search` MCP
+The plugin pins the server version to `1.2.0` and bundles the `search` MCP
 server, both on-demand skills (`verified-research` and `scholar-research`),
 the `quick-search` agent, and Antigravity standing rules.
 
@@ -108,7 +108,7 @@ hermes plugins install sweetcornna/free-search-mcp/plugins/free-search --enable
 ## 2. Claude Desktop: One-Click Binary Bundle (`.mcpb`)
 
 Each [GitHub Release](https://github.com/sweetcornna/free-search-mcp/releases)
-attaches platform-specific `.mcpb` bundles (`free-search-mcp-1.1.0-<platform>.mcpb`)
+attaches platform-specific `.mcpb` bundles (`free-search-mcp-1.2.0-<platform>.mcpb`)
 using `"type": "binary"`. Double-click the bundle or install it via **Settings
 → Extensions**. It embeds the native `free-search-mcp` binary directly (no
 Python or `uv` needed) and shows three optional settings: proxy, region, and

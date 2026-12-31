@@ -1,6 +1,6 @@
 # Codex: Installing the `free-search` Plugin & Searching on Your ChatGPT Plan (`codex` Engine)
 
-This page covers two separate Codex integrations in `free-search-mcp` 1.1:
+This page covers two separate Codex integrations in `free-search-mcp` 1.2:
 
 1. **Part 1 — Using the `free-search` plugin inside Codex CLI**: Gives Codex
    keyless web search, 600+ cataloged sources, academic & retraction
@@ -71,7 +71,7 @@ codex mcp remove search
 
 What the plugin installs in Codex:
 - **MCP server `search`** (`plugins/free-search/.mcp.json` / `mcp.json`): runs
-  pinned `uvx free-search-mcp==1.1.0` over stdio, exposing `ask`, `search`, and
+  pinned `uvx free-search-mcp==1.2.0` over stdio, exposing `ask`, `search`, and
   `exec`.
 - **Two skills**: `free-search:verified-research` and
   `free-search:scholar-research`.

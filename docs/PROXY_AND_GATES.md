@@ -1,7 +1,7 @@
 # Proxy, Gates & Network Diagnostics
 
 Why some search engines return zero results from cloud or restricted networks,
-how `free-search-mcp` 1.0 handles blocks automatically, and how to configure a
+how `free-search-mcp` handles blocks automatically, and how to configure a
 proxy or diagnose Fake-IP VPNs.
 
 ## 1. Why an Engine Returns 0 Results

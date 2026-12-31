@@ -1,5 +1,5 @@
 # syntax=docker/dockerfile:1
-# Containerized free-search-mcp 1.0 (distroless Rust binary, ~25 MB).
+# Containerized free-search-mcp (distroless Rust binary).
 #
 # Defaults to MCP over stdio, so run attached:
 #   docker run -i --rm free-search-mcp

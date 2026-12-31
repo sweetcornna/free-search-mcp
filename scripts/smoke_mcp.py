@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""End-to-end stdio MCP smoke test for free-search-mcp 1.0 (Rust binary).
+"""End-to-end stdio MCP smoke test for free-search-mcp (Rust binary).
 
     uv run python scripts/smoke_mcp.py
     uv run python scripts/smoke_mcp.py --bin ./target/release/free-search-mcp --era legacy

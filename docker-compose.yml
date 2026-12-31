@@ -1,4 +1,4 @@
-# Build + run free-search-mcp 1.0 in a distroless container (~25 MB).
+# Build + run free-search-mcp in a distroless container.
 #   docker compose build
 #   docker compose run --rm search-mcp     # attaches stdio for MCP
 #
@@ -12,7 +12,7 @@
 services:
   search-mcp:
     build: .
-    image: free-search-mcp:1.1.0
+    image: free-search-mcp:1.2.0
     # MCP uses stdio — STDIN must stay open.
     stdin_open: true
     tty: false

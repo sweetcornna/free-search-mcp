@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# One-command setup for free-search-mcp 1.0 (Rust binary + `search-mcp` alias).
+# One-command setup for free-search-mcp 1.2 (Rust binary + `search-mcp` alias).
 #
 # Most people want the tri-client plugin instead (pinned version, skills + agent, no API key):
 #   Claude Code:  /plugin marketplace add sweetcornna/free-search-mcp
@@ -41,7 +41,7 @@ usage() {
   cat <<'EOF'
 Usage: install.sh [options]
 
-Build and install the free-search-mcp 1.0 Rust binary into ~/.local/bin
+Build and install the free-search-mcp 1.2 Rust binary into ~/.local/bin
 (with a `search-mcp` symlink alias), run a quick verification check, and
 optionally register with an MCP client. No API key is needed, now or later.
 
@@ -526,7 +526,7 @@ fi
 
 cd "$ROOT"
 
-bold "free-search-mcp 1.0 · Rust build & setup"
+bold "free-search-mcp 1.2 · Rust build & setup"
 echo "Project: $ROOT"
 echo "Bin dir: $BIN_DIR"
 echo

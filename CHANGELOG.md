@@ -4,6 +4,28 @@ All notable changes to this project are documented here. The format is loosely
 based on [Keep a Changelog](https://keepachangelog.com/), and the project follows
 semantic versioning.
 
+## [1.2.0] - 2026-12-31
+
+- Search 608 sources, including 554 with public operations that need no key
+  or sign-in. The 75 additions include 32 APIs and 43 instances. Try China
+  Meteorological Administration forecasts, NASA images, World Bank projects,
+  Crossref journals or the official Rust, Python and Node.js release feeds.
+- Find sources faster with an offline index that recognizes English and
+  Chinese aliases. The keyless filter now includes public operations on
+  sources that also offer authenticated requests.
+- Ask about a specific software release or the latest stable version. Use
+  `source.call("rust_releases.release", {version: "1.85.0"})` inside `exec`
+  to get the original release date and notes. A single `ask` call can also
+  report the time in several time zones.
+- Keep distinct records that share a title. Redirected pages now share one
+  cached body and one full-text index entry. Scholarly records can be found
+  by DOI, arXiv, PubMed, OpenAlex or Semantic Scholar identifiers.
+- Windows x86_64 users can install the native ZIP, Python wheel or Claude
+  Desktop bundle. This release also includes opt-in searches through trusted
+  SearXNG and Degoog instances. See the
+  [installation guide](https://github.com/sweetcornna/free-search-mcp/blob/v1.2.0/docs/INSTALL.md#windows-x86_64)
+  and [instance setup](https://github.com/sweetcornna/free-search-mcp/blob/v1.2.0/docs/API_KEYS.md#trusted-opt-in-search-instances).
+
 ## [1.1.0] - 2026-12-29
 
 - Run Free Search natively on Windows x86_64 with a standalone ZIP, the
