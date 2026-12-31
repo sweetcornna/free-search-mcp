@@ -1,6 +1,6 @@
 # Usage Guide
 
-`free-search-mcp` 1.1 exposes exactly **three MCP tools** (`search`, `exec`,
+`free-search-mcp` 1.2 exposes exactly **three MCP tools** (`search`, `exec`,
 and `ask`) covering 600+ web, academic, and specialist sources,
 optional answer-agent synthesis and signed-in `codex`/`antigravity` agent lane,
 document parsing, and local FTS5 caching. For install steps see
